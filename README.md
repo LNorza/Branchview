@@ -34,6 +34,8 @@ npm install      # instala TypeScript y compila
 npm start        # arranca en http://localhost:4577
 ```
 
+**Como aplicación de escritorio** (no necesita Node instalado, solo `git`): descarga el instalador de tu sistema desde *Releases* — `.exe` (Windows), `.dmg` (macOS), `.AppImage` o `.deb` (Linux) — ábrela como cualquier programa y listo. En Windows y macOS puedes activar *Archivo → Abrir al iniciar sesión*. Los instaladores aún no están firmados, así que Windows (SmartScreen) y macOS (Gatekeeper) mostrarán una advertencia la primera vez.
+
 **Como comando global** (para usarlo desde cualquier carpeta):
 
 ```bash
@@ -64,7 +66,7 @@ Quitar un repo de la lista (`×`) **no borra nada** en disco.
 
 ### Configuración (opcional)
 
-Los repos que eliges se guardan en un archivo local, que se busca en este orden: `BRANCHVIEW_CONFIG`; `config.json` en la raíz del proyecto (si existe, p. ej. al usar un clon); y si no, `~/.config/branchview/config.json`. Al arrancar se imprime cuál se usa. Puedes partir de `config.example.json`.
+Los repos que eliges se guardan en un archivo local, que se busca en este orden: `BRANCHVIEW_CONFIG`; `config.json` en la raíz del proyecto (si existe, p. ej. al usar un clon); y si no, la carpeta de configuración del usuario (`~/.config/branchview` en Linux, `~/Library/Application Support/branchview` en macOS, `%APPDATA%\branchview` en Windows). Al arrancar se imprime cuál se usa. Puedes partir de `config.example.json`.
 
 | Variable | Uso |
 |---|---|
@@ -78,6 +80,18 @@ Los repos que eliges se guardan en un archivo local, que se busca en este orden:
 - Las rutas de archivos se validan dentro del repo y se pasan a git como nombres literales (sin globs ni opciones).
 - Las peticiones que modifican algo exigen una cabecera propia (`X-Requested-With`).
 - La interfaz no usa `innerHTML`: mensajes de commit y nombres de archivo nunca se interpretan como HTML.
+
+## App de escritorio (Electron)
+
+La app envuelve el mismo servidor local en una ventana propia (`src/electron/main.ts`): escucha solo en `127.0.0.1`, no abre ventanas externas ni pide permisos del navegador, y comparte la configuración con el comando `branchview`.
+
+| Comando | Qué hace |
+|---|---|
+| `npm run app` | Compila y abre la app en modo desarrollo |
+| `npm run dist:dir` | Genera la app sin instalador en `release/` (para probar) |
+| `npm run dist` | Genera los instaladores del sistema donde lo ejecutes |
+
+Cada sistema se compila en su propio sistema (un `.dmg` solo se genera en macOS); para eso `.github/workflows/release.yml` construye los tres al subir una etiqueta `v*` y adjunta los instaladores a una release en borrador. En Linux la app se lanza con `--no-sandbox` (el AppImage y el `.deb` lo incluyen): solo carga su propia interfaz local. El icono se regenera desde `build/icon.png`.
 
 ## Desarrollo
 

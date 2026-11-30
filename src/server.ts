@@ -1,52 +1,15 @@
-#!/usr/bin/env node
-import { spawn } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as config from './lib/config';
 import * as G from './lib/git';
+import type { AddressInfo } from 'node:net';
 import type { DiffKind, RepoEntry, ScanResult } from './types';
 
-const USAGE = `branchview — panel local para tus repos git
-
-Uso: branchview [opciones]
-
-  -p, --port <n>   Puerto (por defecto 4577; también PORT o "port" en la config)
-  -o, --open       Abre el navegador al arrancar
-  -v, --version    Muestra la versión
-  -h, --help       Muestra esta ayuda
-`;
-
-function parseArgs(argv: string[]): { port?: number; open: boolean } {
-  const out: { port?: number; open: boolean } = { open: false };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i]!;
-    if (a === '-h' || a === '--help') { console.log(USAGE); process.exit(0); }
-    else if (a === '-v' || a === '--version') {
-      console.log((JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')) as { version: string }).version);
-      process.exit(0);
-    } else if (a === '-o' || a === '--open') out.open = true;
-    else if (a === '-p' || a === '--port') {
-      const n = Number(argv[++i]);
-      if (!Number.isInteger(n) || n < 1 || n > 65535) { console.error('Puerto inválido'); process.exit(2); }
-      out.port = n;
-    } else { console.error(`Opción desconocida: ${a}\n\n${USAGE}`); process.exit(2); }
-  }
-  return out;
-}
-
-function openBrowser(url: string): void {
-  const [cmd, args]: [string, string[]] = process.platform === 'darwin' ? ['open', [url]]
-    : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]];
-  spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => { /* sin navegador disponible */ }).unref();
-}
-
-const cli = parseArgs(process.argv.slice(2));
 const cfg = config.load();
-const PORT = Number(process.env.PORT) || cli.port || cfg.port || 4577;
 const HOST = '127.0.0.1'; // solo local: nadie más en tu red puede entrar
 const PUBLIC = path.join(__dirname, '..', 'public'); // dist/server.js -> public/
-const allowedHosts = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
+const allowedHosts = new Set<string>(); // se completa con el puerto real al arrancar (protege contra DNS rebinding)
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -222,12 +185,25 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.on('error', (e: NodeJS.ErrnoException) => {
-  console.error(e.code === 'EADDRINUSE' ? `El puerto ${PORT} ya está en uso. Prueba otro con --port.` : e.message);
-  process.exit(1);
-});
-server.listen(PORT, HOST, () => {
-  const url = `http://localhost:${PORT}`;
-  console.log(`branchview listo: ${url}  (config: ${config.FILE})`);
-  if (cli.open) openBrowser(url);
-});
+export interface RunningServer { port: number; url: string; close: () => Promise<void> }
+
+/** Arranca el servidor en `port` (0 = uno libre). Solo escucha en 127.0.0.1. */
+export function startServer(port: number): Promise<RunningServer> {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, HOST, () => {
+      server.off('error', reject);
+      const actual = (server.address() as AddressInfo).port;
+      allowedHosts.add(`127.0.0.1:${actual}`).add(`localhost:${actual}`);
+      resolve({
+        port: actual,
+        url: `http://localhost:${actual}`,
+        close: () => new Promise((done) => { server.close(() => done()); server.closeAllConnections(); }),
+      });
+    });
+  });
+}
+
+/** Puerto configurado en el archivo de configuración, si lo hay. */
+export const configuredPort = (): number | undefined => cfg.port;
+export const configFile = config.FILE;

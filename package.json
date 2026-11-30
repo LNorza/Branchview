@@ -2,14 +2,17 @@
   "name": "branchview",
   "version": "0.1.0",
   "description": "Panel local y ligero para ver repos git: cambios pendientes, grafo de commits y qué falta por subir.",
-  "main": "dist/server.js",
+  "main": "dist/electron/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.json && tsc -p tsconfig.client.json",
     "start": "npm run build && node dist/server.js",
     "dev": "npm run build && node --watch dist/server.js",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit",
     "test": "tsc -p tsconfig.json && node --test dist/test/",
-    "prepare": "npm run build"
+    "prepare": "npm run build",
+    "app": "npm run build && node scripts/run-electron.js",
+    "dist": "npm run build && electron-builder",
+    "dist:dir": "npm run build && electron-builder --dir"
   },
   "engines": {
     "node": ">=18"
@@ -18,14 +21,17 @@
   "private": true,
   "devDependencies": {
     "@types/node": "^20.19.43",
+    "electron": "^41.7.1",
+    "electron-builder": "^26.18.0",
     "typescript": "^7.0.2"
   },
   "bin": {
-    "branchview": "dist/server.js"
+    "branchview": "dist/cli.js"
   },
   "files": [
     "dist",
     "!dist/test",
+    "!dist/electron",
     "!dist/**/*.map",
     "public",
     "!public/app.ts",
@@ -36,5 +42,48 @@
     "gui",
     "branches",
     "dashboard"
-  ]
+  ],
+  "author": "LNorza <lnorza@users.noreply.github.com>",
+  "homepage": "https://github.com/LNorza/Branchview",
+  "build": {
+    "appId": "com.branchview.app",
+    "productName": "Branchview",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "!dist/test/**",
+      "!dist/**/*.map",
+      "public/**/*",
+      "!public/app.ts",
+      "package.json"
+    ],
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Development",
+      "executableArgs": [
+        "--no-sandbox"
+      ]
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.developer-tools"
+    }
+  }
 }

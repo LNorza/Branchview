@@ -101,6 +101,28 @@ async function api(req, res, url) {
     await G.fetchAll(requireRepo(body.path));
     return send(res, 200, { ok: true });
   }
+  if (m === 'POST' && ['/api/stage', '/api/unstage'].includes(p)) {
+    const body = await readBody(req);
+    const repo = requireRepo(body.path);
+    const on = p === '/api/stage';
+    if (body.all === true) await (on ? G.stageAll(repo) : G.unstageAll(repo));
+    else await (on ? G.stage(repo, body.files) : G.unstage(repo, body.files));
+    return send(res, 200, { ok: true });
+  }
+  if (m === 'POST' && p === '/api/commit') {
+    const body = await readBody(req);
+    return send(res, 200, { ok: true, hash: await G.commit(requireRepo(body.path), body.message) });
+  }
+  if (m === 'POST' && p === '/api/push') {
+    const body = await readBody(req);
+    await G.push(requireRepo(body.path));
+    return send(res, 200, { ok: true });
+  }
+  if (m === 'POST' && p === '/api/pull') {
+    const body = await readBody(req);
+    await G.pull(requireRepo(body.path));
+    return send(res, 200, { ok: true });
+  }
   throw new HttpError(404, 'No encontrado');
 }
 

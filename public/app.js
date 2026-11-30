@@ -1,5 +1,5 @@
 'use strict';
-const state = { repos: [], current: null, status: null, graph: null, limit: 300, view: 'graph', diff: null };
+const state = { repos: [], current: null, status: null, graph: null, limit: 300, view: 'graph', diff: null, drafts: {} };
 const $ = (s) => document.querySelector(s);
 
 // Crea elementos sin innerHTML: nombres de archivos y mensajes de commit nunca se interpretan como HTML.
@@ -24,6 +24,7 @@ async function api(url, opts = {}) {
   }
   const r = await fetch(url, init);
   const data = await r.json().catch(() => ({}));
+  if (r.status === 404 && data.error === 'No encontrado') throw new Error('El servidor no reconoce esta acción: probablemente corre una versión anterior. Reinícialo (Ctrl+C y npm start).');
   if (!r.ok) throw new Error(data.error || `Error ${r.status}`);
   return data;
 }
@@ -112,6 +113,8 @@ function renderMain() {
     h('span', { class: 'path' }, state.current),
     h('span', { class: 'spacer' }),
     h('button', { id: 'btn-fetch', onclick: doFetch, title: 'git fetch --all --prune: actualiza lo que sabemos del remoto' }, 'Fetch'),
+    h('button', { onclick: () => act('Pull', 'pull', null, 'Pull…'), disabled: !s.hasUpstream, title: s.hasUpstream ? 'git pull --ff-only: solo avanza si no hay divergencia' : 'La rama no tiene upstream' }, s.behind ? `Pull ↓${s.behind}` : 'Pull'),
+    h('button', { onclick: () => act('Push', 'push', null, 'Push…'), disabled: s.hasUpstream && !s.ahead, title: s.hasUpstream ? 'git push' : 'Publica la rama y configura su upstream' }, s.ahead ? `Push ↑${s.ahead}` : 'Push'),
     h('button', { onclick: refreshAll, title: 'Releer estado local' }, '⟳'));
 
   const center = state.view === 'diff' ? renderDiff() : renderGraph();
@@ -127,33 +130,84 @@ async function doFetch() {
   await refreshAll();
 }
 
+// Ejecuta una acción de escritura sobre el repo actual, muestra el error si falla y refresca.
+async function act(label, action, body, busyText) {
+  if (state.busy) return;
+  state.busy = true;
+  const b = document.activeElement;
+  if (busyText && b && b.tagName === 'BUTTON') { b.disabled = true; b.textContent = busyText; }
+  try { await api('/api/' + action, { method: 'POST', body: { path: state.current, ...body } }); }
+  catch (e) { alert(`${label} falló:\n${e.message}`); }
+  state.busy = false;
+  await refreshAll();
+}
+
 // ---------- Cambios ----------
 const STATUS_LABEL = { M: 'modificado', A: 'agregado', D: 'eliminado', R: 'renombrado', C: 'copiado', T: 'tipo cambiado', U: 'conflicto', '?': 'sin seguimiento' };
 
-function section(title, files, kind) {
+function section(title, files, kind, headBtn) {
   if (!files.length) return null;
+  const staged = kind === 'staged';
   return h('div', { class: 'sec' },
-    h('h4', null, h('span', null, title), h('span', null, files.length)),
+    h('h4', null, h('span', null, title),
+      h('span', { class: 'sec-r' },
+        headBtn ? h('button', { class: 'mini', onclick: headBtn.fn, title: headBtn.title }, headBtn.label) : null,
+        files.length)),
     files.map((f) => {
       const i = f.file.lastIndexOf('/');
       const dir = i >= 0 ? f.file.slice(0, i + 1) : '';
       const name = i >= 0 ? f.file.slice(i + 1) : f.file;
       const st = f.status === '?' ? 'q' : f.status;
+      const paths = f.orig ? [f.file, f.orig] : [f.file]; // en renombrados, también el nombre anterior
       return h('div', { class: 'file', title: `${f.file} — ${STATUS_LABEL[f.status] || f.status}`, onclick: () => openDiff(f.file, kind) },
         h('span', { class: 'st ' + st }, f.status),
-        h('span', { class: 'fn' }, h('span', { class: 'dir' }, dir), name));
+        h('span', { class: 'fn' }, h('span', { class: 'dir' }, dir), name),
+        h('button', {
+          class: 'mini fbtn', title: staged ? 'Quitar de preparados' : 'Preparar (stage)',
+          onclick: (e) => { e.stopPropagation(); act(staged ? 'Unstage' : 'Stage', staged ? 'unstage' : 'stage', { files: paths }); },
+        }, staged ? '−' : '+'));
     }));
+}
+
+function commitBox() {
+  const n = state.status.staged.length;
+  const key = state.current;
+  const ta = h('textarea', {
+    id: 'commit-msg', rows: 3, placeholder: 'Mensaje del commit (Ctrl+Enter para confirmar)',
+    oninput: (e) => { state.drafts[key] = e.target.value; },
+    onkeydown: (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doCommit(); } },
+  });
+  ta.value = state.drafts[key] || '';
+  return h('div', { class: 'commit' }, ta,
+    h('button', { class: 'primary', disabled: n === 0, onclick: doCommit, title: n ? 'Commit de los archivos preparados' : 'Prepara archivos con +' },
+      n ? `Commit (${n})` : 'Commit'));
+}
+
+async function doCommit() {
+  const msg = (state.drafts[state.current] || '').trim();
+  if (!msg) return alert('Escribe un mensaje para el commit.');
+  if (state.busy) return;
+  state.busy = true;
+  try {
+    await api('/api/commit', { method: 'POST', body: { path: state.current, message: msg } });
+    delete state.drafts[state.current];
+  } catch (e) { alert('Commit falló:\n' + e.message); }
+  state.busy = false;
+  await refreshAll();
 }
 
 function renderChanges() {
   const s = state.status;
   const total = s.staged.length + s.unstaged.length + s.untracked.length + s.conflicts.length;
+  const files = (list) => list.flatMap((f) => (f.orig ? [f.file, f.orig] : [f.file]));
+  const stageBtn = (list) => ({ label: 'Preparar todo', title: 'Stage de todos los de esta sección', fn: () => act('Stage', 'stage', { files: files(list) }) });
   return h('div', { class: 'changes' },
+    commitBox(),
     total === 0 ? h('div', { class: 'clean' }, '✓ Sin cambios pendientes') : null,
-    section('Conflictos', s.conflicts, 'unstaged'),
-    section('Preparados (staged)', s.staged, 'staged'),
-    section('Cambios', s.unstaged, 'unstaged'),
-    section('Sin seguimiento', s.untracked, 'untracked'));
+    section('Conflictos', s.conflicts, 'unstaged', { label: 'Marcar resueltos', title: 'git add de los archivos en conflicto', fn: () => act('Stage', 'stage', { files: files(s.conflicts) }) }),
+    section('Preparados (staged)', s.staged, 'staged', { label: 'Quitar todo', title: 'Sacar todo de preparados', fn: () => act('Unstage', 'unstage', { all: true }) }),
+    section('Cambios', s.unstaged, 'unstaged', stageBtn(s.unstaged)),
+    section('Sin seguimiento', s.untracked, 'untracked', stageBtn(s.untracked)));
 }
 
 async function openDiff(file, kind) {

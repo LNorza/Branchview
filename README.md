@@ -4,7 +4,7 @@ Un panel local y ligero para ver el estado de tus repositorios git desde el nave
 
 - Sin dependencias: solo **Node.js ≥ 18** y `git`.
 - Corre en tu máquina, no manda nada a terceros.
-- Fase 1 es **solo lectura**: no modifica tu código ni tus commits.
+- Solo escribe cuando tú pulsas un botón: preparar/quitar archivos, commit, push, pull (solo *fast-forward*) y fetch. No borra ni reescribe historia.
 
 ## ¿Por qué existe?
 
@@ -39,8 +39,10 @@ Abre **http://localhost:4577** en el navegador. No hay `npm install` porque no u
 
 1. Pulsa **＋** y escribe la ruta de un repo, o la de una carpeta (por ejemplo `~/proyectos`) y pulsa *Buscar repos dentro* para marcar varios.
 2. Elige un repo en la lista: a la izquierda verás el grafo y a la derecha los cambios pendientes. Haz clic en un archivo para ver su diff.
-3. Pulsa **Fetch** para actualizar lo que se sabe del remoto (`git fetch --all --prune`) y que los indicadores `↑`/`↓` sean reales. Es lo único que escribe, y no toca tu código local.
-4. El botón **⟳** relee el estado local. También se actualiza al volver a la ventana.
+3. Pulsa **Fetch** para actualizar lo que se sabe del remoto (`git fetch --all --prune`) y que los indicadores `↑`/`↓` sean reales. No toca tu código local.
+4. **Preparar y commitear:** pasa el cursor sobre un archivo y pulsa **+** (stage) o **−** (unstage); cada sección tiene un botón para hacerlo con todos. Escribe el mensaje y pulsa **Commit** (o `Ctrl+Enter`). Solo se commitea lo preparado.
+5. **Push / Pull:** *Push* sube la rama (si no tiene upstream, la publica con `git push -u origin HEAD`). *Pull* usa `git pull --ff-only`: solo avanza si no hay divergencia; si las ramas divergieron te avisa y lo resuelves desde la terminal (merge/rebase llegan en la Fase 3).
+6. El botón **⟳** relee el estado local. También se actualiza al volver a la ventana.
 
 Quitar un repo de la lista (`×`) **no borra nada** en disco.
 
@@ -57,6 +59,7 @@ Los repos que eliges se guardan en `config.json` (ignorado por git, es local a c
 
 - Escucha solo en `127.0.0.1` y rechaza cualquier cabecera `Host` distinta (protege contra DNS rebinding).
 - Solo opera sobre repos de tu lista y ejecuta `git` sin shell (`execFile`), sin interpolar comandos.
+- Las rutas de archivos se validan dentro del repo y se pasan a git como nombres literales (sin globs ni opciones).
 - Las peticiones que modifican algo exigen una cabecera propia (`X-Requested-With`).
 - La interfaz no usa `innerHTML`: mensajes de commit y nombres de archivo nunca se interpretan como HTML.
 
@@ -69,7 +72,7 @@ npm test
 ## Hoja de ruta
 
 - [x] **Fase 1:** visualización (repos, cambios pendientes, grafo, fetch)
-- [ ] **Fase 2:** acciones básicas (stage/unstage, commit, push, pull)
+- [x] **Fase 2:** acciones básicas (stage/unstage, commit, push, pull)
 - [ ] **Fase 3:** ramas, merge, stash y detalle de commit
 - [ ] **Fase 4:** refresco automático, tablero multi-repo, búsqueda, atajos y empaquetado
 

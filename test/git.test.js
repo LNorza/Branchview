@@ -1,0 +1,103 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+
+// Identidad de git para los commits de prueba (antes de cargar lib/git, que copia el entorno).
+Object.assign(process.env, {
+  GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t',
+  GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null',
+});
+const G = require('../lib/git');
+
+const run = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gp-')));
+const newRepo = () => { const d = tmp(); run(d, 'init', '-q', '-b', 'main'); return d; };
+const write = (d, f, c) => fs.writeFileSync(path.join(d, f), c);
+
+test('stage, unstage y commit (incluye repo sin commits)', async () => {
+  const d = newRepo();
+  write(d, 'a.txt', '1'); write(d, 'b.txt', '2');
+  await G.stage(d, ['a.txt']);
+  let s = await G.status(d);
+  assert.deepStrictEqual(s.staged.map((f) => f.file), ['a.txt']);
+  assert.deepStrictEqual(s.untracked.map((f) => f.file), ['b.txt']);
+
+  await G.unstage(d, ['a.txt']); // aún no existe HEAD
+  assert.strictEqual((await G.status(d)).staged.length, 0);
+
+  await G.stageAll(d);
+  await G.unstageAll(d);
+  assert.strictEqual((await G.status(d)).staged.length, 0);
+
+  await G.stage(d, ['a.txt']);
+  const hash = await G.commit(d, 'feat: primero');
+  assert.match(hash, /^[0-9a-f]{7,}$/);
+  assert.strictEqual(run(d, 'log', '-1', '--format=%s'), 'feat: primero');
+  assert.strictEqual((await G.status(d)).untracked.length, 1); // b.txt no entró
+});
+
+test('commit valida mensaje y que haya algo preparado', async () => {
+  const d = newRepo();
+  write(d, 'a.txt', '1');
+  await assert.rejects(G.commit(d, '   '), /vacío/);
+  await assert.rejects(G.commit(d, 'x'), /No hay cambios preparados/);
+});
+
+test('rutas fuera del repo o inválidas se rechazan; los nombres son literales', async () => {
+  const d = newRepo();
+  await assert.rejects(G.stage(d, ['../fuera']), /fuera del repo/);
+  await assert.rejects(G.stage(d, ['/etc/passwd']), /fuera del repo/);
+  await assert.rejects(G.stage(d, []), /No se indicaron/);
+  await assert.rejects(G.stage(d, [123]), /inválida/);
+  write(d, '-rf', 'x'); write(d, 'otro.txt', 'y');
+  await assert.rejects(G.stage(d, ['*.txt'])); // '*.txt' es un nombre literal, no un glob
+  assert.strictEqual((await G.status(d)).staged.length, 0);
+  await G.stage(d, ['-rf']); // nombre que empieza con '-' no se toma como opción
+  assert.deepStrictEqual((await G.status(d)).staged.map((f) => f.file), ['-rf']);
+});
+
+test('renombrado preparado se puede quitar con ambos nombres', async () => {
+  const d = newRepo();
+  write(d, 'a.txt', 'contenido largo para detectar rename');
+  await G.stage(d, ['a.txt']); await G.commit(d, 'a');
+  run(d, 'mv', 'a.txt', 'b.txt'); // git mv ya lo deja preparado
+  const s = await G.status(d);
+  assert.strictEqual(s.staged[0].status, 'R');
+  assert.strictEqual(s.staged[0].orig, 'a.txt');
+  await G.unstage(d, [s.staged[0].file, s.staged[0].orig]);
+  assert.strictEqual((await G.status(d)).staged.length, 0);
+});
+
+test('push (con -u) y pull fast-forward; pull rechaza divergencia', async () => {
+  const remote = tmp(); run(remote, 'init', '-q', '--bare', '-b', 'main');
+  const a = newRepo(); run(a, 'remote', 'add', 'origin', remote);
+  write(a, 'f', '1'); await G.stage(a, ['f']); await G.commit(a, 'c1');
+
+  await assert.rejects(G.pull(a), /upstream/);
+  await G.push(a); // sin upstream: push -u origin HEAD
+  let s = await G.status(a);
+  assert.ok(s.hasUpstream); assert.strictEqual(s.ahead, 0);
+
+  const b = path.join(tmp(), 'b'); run(os.tmpdir(), 'clone', '-q', remote, b);
+  write(b, 'g', '2'); run(b, 'add', 'g'); run(b, 'commit', '-qm', 'c2'); run(b, 'push', '-q');
+  await G.fetchAll(a);
+  assert.strictEqual((await G.status(a)).behind, 1);
+  await G.pull(a);
+  assert.strictEqual(fs.readFileSync(path.join(a, 'g'), 'utf8'), '2');
+
+  // divergencia: commit local + commit remoto distinto
+  write(a, 'h', '3'); await G.stage(a, ['h']); await G.commit(a, 'local');
+  write(b, 'i', '4'); run(b, 'add', 'i'); run(b, 'commit', '-qm', 'remoto'); run(b, 'push', '-q');
+  await G.fetchAll(a);
+  await assert.rejects(G.pull(a), /divergieron/);
+  assert.strictEqual(run(a, 'log', '-1', '--format=%s'), 'local'); // historia intacta
+});
+
+test('push sin remoto da error claro', async () => {
+  const d = newRepo(); write(d, 'f', '1'); await G.stage(d, ['f']); await G.commit(d, 'c');
+  await assert.rejects(G.push(d), /no tiene remoto/);
+});

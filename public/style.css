@@ -88,3 +88,13 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
 #scan-list label { display: flex; gap: 8px; padding: 3px 0; align-items: baseline; }
 .msg { margin: 0; color: var(--dim); min-height: 1.4em; } .msg.err { color: var(--del); }
 @media (max-width: 900px) { .changes { width: 260px; } #sidebar { width: 210px; } }
+
+button.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+button.primary:disabled { background: var(--bg3); color: var(--dim); border-color: var(--line); }
+.commit { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.commit textarea { width: 100%; resize: vertical; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+.sec h4 { align-items: center; }
+.sec-r { display: flex; gap: 8px; align-items: center; }
+button.mini { padding: 0 6px; font-size: 11px; text-transform: none; letter-spacing: 0; line-height: 18px; }
+.file .fbtn { margin-left: auto; visibility: hidden; font-size: 13px; font-weight: 700; flex: none; }
+.file:hover .fbtn { visibility: visible; }

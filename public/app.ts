@@ -1,15 +1,16 @@
-import type { Branch, CommitDetail, CommitFile, DiffKind, DiffResult, FileChange, GraphData, RepoEntry, RepoStatus, ScanResult, MergeResult, Stash } from '../src/types';
+import type { Branch, CommitDetail, CommitFile, DiffKind, DiffResult, FileChange, GraphData, RepoEntry, RepoStatus, ScanResult, MergeResult, SearchHit, Stash } from '../src/types';
 
 interface PatchState extends Partial<DiffResult> { loading?: boolean; error?: string }
 interface DiffState extends PatchState { file: string; kind: DiffKind }
-interface CommitView { hash: string; detail?: CommitDetail; error?: string; file?: CommitFile; patch: PatchState | null }
+interface SearchView { q: string; hits?: SearchHit[]; loading?: boolean; error?: string }
+interface CommitView { from: 'graph' | 'search'; hash: string; detail?: CommitDetail; error?: string; file?: CommitFile; patch: PatchState | null }
 interface AppState {
   repos: RepoEntry[];
   current: string | null;
   status: RepoStatus | null;
   graph: GraphData | null;
   limit: number;
-  view: 'graph' | 'diff' | 'commit';
+  view: 'graph' | 'diff' | 'commit' | 'search';
   diff: DiffState | null;
   commit: CommitView | null;
   scrolls: Record<string, number>;
@@ -19,10 +20,18 @@ interface AppState {
   newBranch: string;
   stashMsg: string;
   stashUntracked: boolean;
+  board: boolean;
+  boardOnlyPending: boolean;
+  boardBusy: string[];
+  search: SearchView | null;
+  searchText: string;
+  repoFilter: string;
+  auto: boolean;
   drafts: Record<string, string>;
   busy: boolean;
 }
-const state: AppState = { repos: [], current: null, status: null, graph: null, limit: 300, view: 'graph', diff: null, commit: null, scrolls: {}, drafts: {}, busy: false, branches: [], stashes: [], tab: 'changes', newBranch: '', stashMsg: '', stashUntracked: true };
+const state: AppState = { repos: [], current: null, status: null, graph: null, limit: 300, view: 'graph', diff: null, commit: null, scrolls: {}, drafts: {}, busy: false, branches: [], stashes: [], tab: 'changes', newBranch: '', stashMsg: '', stashUntracked: true,
+  board: false, boardOnlyPending: false, boardBusy: [], search: null, searchText: '', repoFilter: '', auto: true };
 
 function $<T extends HTMLElement = HTMLElement>(sel: string): T {
   const el = document.querySelector<T>(sel);
@@ -94,7 +103,10 @@ async function loadRepos(): Promise<void> {
 
 function renderSidebar(): void {
   const ul = $('#repo-list');
-  ul.replaceChildren(...state.repos.map((r) => {
+  const f = state.repoFilter.trim().toLowerCase();
+  const shown = state.repos.filter((r) => !f || r.name.toLowerCase().includes(f) || ('branch' in r && (r.branch ?? '').toLowerCase().includes(f)));
+  if (!shown.length && state.repos.length) { ul.replaceChildren(h('li', { class: 'none' }, 'Ningún repo coincide')); return; }
+  ul.replaceChildren(...shown.map((r) => {
     const sub = 'error' in r
       ? h('span', { class: 'ind err' }, '⚠ ', r.error.split('\n')[0])
       : [
@@ -120,6 +132,7 @@ async function removeRepo(r: RepoEntry): Promise<void> {
 // ---------- Repo ----------
 async function selectRepo(p: string): Promise<void> {
   state.current = p; state.limit = 300; state.view = 'graph'; state.diff = null; state.commit = null; state.scrolls = {}; state.tab = 'changes';
+  state.board = false; state.search = null; state.searchText = '';
   try { localStorage.setItem('bv.last', p); } catch { /* sin localStorage */ }
   renderSidebar();
   await loadRepo();
@@ -149,6 +162,7 @@ async function refreshAll(): Promise<void> {
 }
 
 function renderMain(): void {
+  if (state.board) { renderBoard(); return; }
   const s = state.status, g = state.graph;
   if (!s || !g) return;
   const repo = state.repos.find((r) => r.path === state.current);
@@ -162,21 +176,38 @@ function renderMain(): void {
     s.behind ? h('span', { class: 'pill down', title: 'Commits por bajar (pull)' }, `↓ ${s.behind} por bajar`) : null,
     h('span', { class: 'path' }, state.current),
     h('span', { class: 'spacer' }),
+    searchBox(),
     h('button', { id: 'btn-fetch', onclick: () => void doFetch(), title: 'git fetch --all --prune: actualiza lo que sabemos del remoto' }, 'Fetch'),
     h('button', { onclick: () => void act('Pull', 'pull', null, 'Pull…'), disabled: !s.hasUpstream, title: s.hasUpstream ? 'git pull --ff-only: solo avanza si no hay divergencia' : 'La rama no tiene upstream' }, s.behind ? `Pull ↓${s.behind}` : 'Pull'),
     h('button', { onclick: () => void act('Push', 'push', null, 'Push…'), disabled: s.hasUpstream && !s.ahead, title: s.hasUpstream ? 'git push' : 'Publica la rama y configura su upstream' }, s.ahead ? `Push ↑${s.ahead}` : 'Push'),
     h('button', { onclick: () => void refreshAll(), title: 'Releer estado local' }, '⟳'));
 
   const center = state.view === 'commit' && state.commit ? renderCommit(state.commit)
+    : state.view === 'search' && state.search ? renderSearch(state.search)
     : state.view === 'diff' && state.diff ? renderDiff(state.diff) : renderGraph(g);
   const body = h('div', { class: 'body' }, center, renderPanel(s));
   // Conserva la posición de scroll de las listas al volver a pintar (refrescos, cambio de vista).
   for (const sel of KEEP_SCROLL) { const old = document.querySelector(sel); if (old) state.scrolls[sel] = old.scrollTop; }
   const banner = mergeBanner(s);
-  $('#main').replaceChildren(head, ...(banner ? [banner] : []), body);
+  paint(head, ...(banner ? [banner] : []), body);
   for (const sel of KEEP_SCROLL) { const el = document.querySelector(sel); if (el) el.scrollTop = state.scrolls[sel] ?? 0; }
 }
 const KEEP_SCROLL = ['.graph-scroll', '.cfiles', '.changes'];
+
+/** Reemplaza el contenido principal conservando el foco (y el cursor) del campo que se esté escribiendo. */
+function paint(...nodes: Node[]): void {
+  const ae = document.activeElement;
+  const typing = (ae instanceof HTMLInputElement && ['text', 'search'].includes(ae.type)) || ae instanceof HTMLTextAreaElement ? ae : null;
+  const keep = typing && typing.id ? { id: typing.id, start: typing.selectionStart, end: typing.selectionEnd } : null;
+  $('#main').replaceChildren(...nodes);
+  if (keep) {
+    const el = document.getElementById(keep.id);
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+      el.focus();
+      try { el.setSelectionRange(keep.start ?? el.value.length, keep.end ?? el.value.length); } catch { /* sin selección */ }
+    }
+  }
+}
 
 async function doFetch(): Promise<void> {
   const b = $<HTMLButtonElement>('#btn-fetch');
@@ -344,7 +375,7 @@ function branchesTab(s: RepoStatus): HTMLElement {
     renderMain();
   };
   const input = h('input', {
-    type: 'text', placeholder: 'Nueva rama desde ' + (s.branch ?? 'HEAD'), autocomplete: 'off',
+    id: 'new-branch', type: 'text', placeholder: 'Nueva rama desde ' + (s.branch ?? 'HEAD'), autocomplete: 'off',
     oninput: (e: Event) => { state.newBranch = (e.target as HTMLInputElement).value; },
     onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') void create(); },
   });
@@ -361,7 +392,7 @@ function stashTab(s: RepoStatus): HTMLElement {
   const tracked = s.staged.length + s.unstaged.length;
   const can = !s.conflicts.length && (tracked > 0 || (state.stashUntracked && s.untracked.length > 0));
   const input = h('input', {
-    type: 'text', placeholder: 'Mensaje (opcional)', autocomplete: 'off',
+    id: 'stash-msg', type: 'text', placeholder: 'Mensaje (opcional)', autocomplete: 'off',
     oninput: (e: Event) => { state.stashMsg = (e.target as HTMLInputElement).value; },
   });
   input.value = state.stashMsg;
@@ -410,7 +441,7 @@ function diffBody(p: PatchState, extra = ''): HTMLElement {
 function renderDiff(d: DiffState): HTMLElement {
   return h('div', { class: 'graph-wrap' },
     h('div', { class: 'diff-head' },
-      h('button', { onclick: () => { state.view = 'graph'; state.diff = null; renderMain(); } }, '← Grafo'),
+      h('button', { onclick: backToGraph }, '← Grafo'),
       h('strong', { class: 'mono' }, d.file),
       h('span', { class: 'pill' }, d.kind === 'staged' ? 'preparado' : d.kind === 'untracked' ? 'nuevo' : 'cambios'),
       d.truncated ? h('span', { class: 'pill up' }, 'recortado') : null),
@@ -418,10 +449,13 @@ function renderDiff(d: DiffState): HTMLElement {
 }
 
 // ---------- Detalle de commit ----------
-function backToGraph(): void { state.view = 'graph'; state.diff = null; state.commit = null; renderMain(); }
+function backToGraph(): void {
+  if (state.view === 'commit' && state.commit?.from === 'search' && state.search) { state.view = 'search'; state.commit = null; renderMain(); return; }
+  state.view = 'graph'; state.diff = null; state.commit = null; state.search = null; renderMain();
+}
 
 async function openCommit(hash: string): Promise<void> {
-  const c: CommitView = { hash, patch: null };
+  const c: CommitView = { hash, patch: null, from: state.view === 'search' ? 'search' : 'graph' };
   state.commit = c; state.view = 'commit'; state.scrolls['.cfiles'] = 0;
   renderMain();
   try { c.detail = await api<CommitDetail>('/api/commit-detail?' + qs({ path: cur(), hash })); }
@@ -542,6 +576,170 @@ function renderGraph(g: GraphData): HTMLElement {
     g.hasMore ? h('button', { class: 'more', onclick: () => { state.limit += 500; void loadRepo(); } }, 'Cargar más commits') : null);
 }
 
+// ---------- Búsqueda de commits ----------
+function searchBox(): HTMLElement {
+  const input = h('input', {
+    id: 'commit-search', type: 'search', placeholder: 'Buscar commits…  ( / )', autocomplete: 'off',
+    title: 'Busca por mensaje, autor o hash en todas las ramas. Enter para buscar',
+    oninput: (e: Event) => { state.searchText = (e.target as HTMLInputElement).value; },
+    onkeydown: (e: KeyboardEvent) => {
+      if (e.key === 'Enter') void runSearch(state.searchText);
+      else if (e.key === 'Escape') { e.stopPropagation(); state.searchText = ''; if (state.view === 'search') backToGraph(); else (e.target as HTMLElement).blur(); renderMain(); }
+    },
+  });
+  input.value = state.searchText;
+  return input;
+}
+
+async function runSearch(raw: string): Promise<void> {
+  const q = raw.trim();
+  if (!q) { if (state.view === 'search') backToGraph(); return; }
+  const sv: SearchView = { q, loading: true };
+  state.search = sv; state.view = 'search'; state.commit = null;
+  renderMain();
+  try { sv.hits = (await api<{ hits: SearchHit[] }>('/api/search?' + qs({ path: cur(), q }))).hits; }
+  catch (e) { sv.error = errMsg(e); }
+  sv.loading = false;
+  if (state.search === sv) renderMain();
+}
+
+function renderSearch(sv: SearchView): HTMLElement {
+  const rows = sv.loading ? h('div', { class: 'clean' }, 'Buscando…')
+    : sv.error ? h('div', { class: 'clean' }, '⚠ ' + sv.error)
+    : !sv.hits?.length ? h('div', { class: 'clean' }, 'Sin resultados')
+    : sv.hits.map((r) => h('div', { class: 'crow hit', title: r.hash, onclick: () => void openCommit(r.hash) },
+        h('span', { class: 'mono hash' }, r.hash.slice(0, 7)),
+        r.refs.map((f) => h('span', { class: 'badge ' + (f.type === 'branch' ? (f.current ? 'cur' : 'branch') : f.type === 'head' ? 'cur' : f.type) }, f.type === 'tag' ? '🏷 ' + f.name : f.name)),
+        h('span', { class: 'subj' }, r.subject),
+        h('span', { class: 'meta' }, h('span', null, r.author), h('span', null, ago(r.time)))));
+  return h('div', { class: 'graph-wrap' },
+    h('div', { class: 'diff-head' }, h('button', { onclick: backToGraph, title: 'Volver al grafo (Esc)' }, '← Grafo'),
+      h('strong', null, `Resultados para "${sv.q}"`), sv.hits ? h('span', { class: 'pill' }, sv.hits.length >= 200 ? '200+' : sv.hits.length) : null),
+    h('div', { class: 'graph-scroll hits' }, h('div', { class: 'rows' }, rows)));
+}
+
+// ---------- Tablero multi-repo ----------
+function toggleBoard(): void {
+  state.board = !state.board;
+  if (state.board) renderMain();
+  else if (state.current) { if (state.status) renderMain(); void loadRepo(); }
+  else $('#main').replaceChildren(h('div', { class: 'empty' }, 'Agrega un repo con ＋ para empezar.'));
+}
+
+async function boardAction(r: RepoEntry, action: 'fetch' | 'pull' | 'push'): Promise<void> {
+  if (state.boardBusy.includes(r.path)) return;
+  state.boardBusy.push(r.path); renderMain();
+  try { await api('/api/' + action, { method: 'POST', body: { path: r.path } }); }
+  catch (e) { alert(`${r.name}: ${action} falló:\n${errMsg(e)}`); }
+  state.boardBusy = state.boardBusy.filter((x) => x !== r.path);
+  await loadRepos().catch(() => {});
+  renderMain();
+}
+
+async function fetchEveryRepo(): Promise<void> {
+  const queue = state.repos.filter((r) => !('error' in r));
+  const worker = async (): Promise<void> => { for (let r = queue.shift(); r; r = queue.shift()) await boardAction(r, 'fetch'); };
+  await Promise.all([worker(), worker(), worker()]); // de 3 en 3, para no saturar la red
+}
+
+function renderBoard(): void {
+  const pending = (r: RepoEntry): boolean => 'error' in r || r.changes > 0 || r.ahead > 0 || r.behind > 0;
+  const all = state.repos;
+  const rows = state.boardOnlyPending ? all.filter(pending) : all;
+  const nDirty = all.filter((r) => !('error' in r) && r.changes > 0).length;
+  const nUp = all.filter((r) => !('error' in r) && r.ahead > 0).length;
+  const nDown = all.filter((r) => !('error' in r) && r.behind > 0).length;
+  const check = h('input', { type: 'checkbox', checked: state.boardOnlyPending, onchange: (e: Event) => { state.boardOnlyPending = (e.target as HTMLInputElement).checked; renderMain(); } });
+  const head = h('div', { class: 'head' },
+    h('h2', null, 'Tablero'),
+    h('span', { class: 'path' }, `${all.length} repos · ${nDirty} con cambios · ${nUp} por subir · ${nDown} por bajar`),
+    h('span', { class: 'spacer' }),
+    h('label', { class: 'chk inl' }, check, ' Solo con pendientes'),
+    h('button', { onclick: () => void fetchEveryRepo(), disabled: state.boardBusy.length > 0, title: 'git fetch en todos los repos' }, 'Fetch todos'),
+    h('button', { onclick: () => toggleBoard(), title: 'Cerrar el tablero (Esc)' }, 'Cerrar'));
+  const cell = (cls: string, ...k: Kid[]): HTMLElement => h('td', { class: cls }, ...k);
+  const body = rows.map((r) => {
+    const busy = state.boardBusy.includes(r.path);
+    if ('error' in r) return h('tr', { class: 'err' }, cell('', h('b', null, r.name)), h('td', { colspan: 5, class: 'ind err' }, '⚠ ', r.error.split('\n')[0]));
+    const clean = !pending(r);
+    return h('tr', { class: 'brd', onclick: () => { state.board = false; void selectRepo(r.path); } },
+      cell('', h('b', null, r.name), h('div', { class: 'path mono' }, r.path)),
+      cell('mono', r.branch ?? '—'),
+      cell('n', r.changes ? h('span', { class: 'ind dirty' }, `● ${r.changes}`) : clean ? h('span', { class: 'ok' }, '✓') : '',
+        r.conflicts ? h('span', { class: 'ind err', title: 'Archivos en conflicto' }, ` ⚠${r.conflicts}`) : null),
+      cell('n', r.ahead ? h('span', { class: 'ind up' }, `↑${r.ahead}`) : ''),
+      cell('n', r.behind ? h('span', { class: 'ind down' }, `↓${r.behind}`) : ''),
+      h('td', { class: 'acts', onclick: (e: Event) => e.stopPropagation() },
+        h('button', { class: 'mini', disabled: busy, onclick: () => void boardAction(r, 'fetch') }, busy ? '…' : 'Fetch'),
+        h('button', { class: 'mini', disabled: busy || !r.behind || !r.hasUpstream, onclick: () => void boardAction(r, 'pull'), title: 'git pull --ff-only' }, 'Pull'),
+        h('button', { class: 'mini', disabled: busy || !r.ahead, onclick: () => void boardAction(r, 'push') }, 'Push')));
+  });
+  const table = h('table', { class: 'board' },
+    h('thead', null, h('tr', null, h('th', null, 'Repo'), h('th', null, 'Rama'), h('th', { class: 'n' }, 'Cambios'), h('th', { class: 'n' }, '↑ Subir'), h('th', { class: 'n' }, '↓ Bajar'), h('th', null, ''))),
+    h('tbody', null, body));
+  paint(head, h('div', { class: 'boardwrap' }, rows.length ? table : h('div', { class: 'clean' }, state.repos.length ? '✓ Todo al día' : 'Agrega un repo con ＋ para empezar.')));
+}
+
+// ---------- Refresco automático ----------
+const helpDlg = $<HTMLDialogElement>('#dlg-help');
+const curVersion = (): string | undefined => {
+  const r = state.repos.find((x) => x.path === state.current);
+  return r && 'version' in r ? r.version : undefined;
+};
+let polling = false;
+/** Cada pocos segundos relee los resúmenes (barato) y recarga el repo abierto solo si algo cambió. */
+async function poll(): Promise<void> {
+  if (polling || !state.auto || document.hidden || state.busy || state.boardBusy.length || dlg.open || helpDlg.open) return;
+  polling = true;
+  try {
+    const before = curVersion();
+    await loadRepos();
+    if (state.board) renderMain();
+    else if (state.current && curVersion() !== before) await loadRepo();
+  } catch { /* se reintenta en el siguiente ciclo */ } finally { polling = false; }
+}
+setInterval(() => void poll(), 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void poll(); });
+
+try { state.auto = localStorage.getItem('bv.auto') !== '0'; } catch { /* sin localStorage */ }
+const autoBox = $<HTMLInputElement>('#auto-refresh');
+autoBox.checked = state.auto;
+autoBox.onchange = () => { state.auto = autoBox.checked; try { localStorage.setItem('bv.auto', state.auto ? '1' : '0'); } catch { /* sin localStorage */ } };
+
+$('#repo-filter').addEventListener('input', (e) => { state.repoFilter = (e.target as HTMLInputElement).value; renderSidebar(); });
+$('#btn-board').onclick = () => toggleBoard();
+$('#btn-help').onclick = () => helpDlg.showModal();
+
+// ---------- Atajos de teclado ----------
+function moveRepo(delta: number): void {
+  const i = state.repos.findIndex((r) => r.path === state.current);
+  const next = state.repos[(i + delta + state.repos.length) % state.repos.length];
+  if (next && state.repos.length) void selectRepo(next.path);
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || dlg.open || helpDlg.open) return;
+  if (e.key === 'Escape') {
+    if (state.board) toggleBoard();
+    else if (state.view !== 'graph') backToGraph();
+    return;
+  }
+  const t = e.target;
+  if ((t instanceof HTMLInputElement && !['checkbox', 'button'].includes(t.type)) || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return;
+  const tabs = ['changes', 'branches', 'stash'] as const;
+  switch (e.key) {
+    case '/': e.preventDefault(); if (!state.board) document.getElementById('commit-search')?.focus(); break;
+    case 'r': void refreshAll(); break;
+    case 'f': if (state.current && !state.board) void doFetch(); break;
+    case 'b': toggleBoard(); break;
+    case 'g': if (!state.board && state.view !== 'graph') backToGraph(); break;
+    case '1': case '2': case '3': if (!state.board) { state.tab = tabs[Number(e.key) - 1]!; state.scrolls['.changes'] = 0; renderMain(); } break;
+    case '[': moveRepo(-1); break;
+    case ']': moveRepo(1); break;
+    case '?': helpDlg.showModal(); break;
+  }
+});
+
 // ---------- Agregar repos ----------
 const dlg = $<HTMLDialogElement>('#dlg-add');
 function msg(t: string, err = false): void { const m = $('#add-msg'); m.textContent = t; m.className = 'msg' + (err ? ' err' : ''); }
@@ -580,10 +778,6 @@ $('#add-selected').onclick = async () => {
 };
 
 $('#add-path').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#add-scan').click(); } });
-document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || dlg.open || state.view === 'graph') return;
-  if (state.view === 'commit') backToGraph(); else { state.view = 'graph'; state.diff = null; renderMain(); }
-});
 window.addEventListener('focus', () => { if (state.repos.length) refreshAll().catch(() => {}); });
 
 loadRepos().catch((e: unknown) => $('#main').replaceChildren(h('div', { class: 'empty' }, '⚠ ' + errMsg(e))));

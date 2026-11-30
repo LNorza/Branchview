@@ -16,6 +16,8 @@ export interface RepoStatus {
   /** Hay un merge sin terminar (conflictos o a la espera del commit). */
   merging: boolean;
   mergeMessage: string | null;
+  /** Cambia cuando cambia algo del estado (archivos, rama, commits): sirve para refrescar solo si hace falta. */
+  fingerprint: string;
 }
 
 export interface RepoSummary {
@@ -28,6 +30,7 @@ export interface RepoSummary {
   behind: number;
   changes: number;
   conflicts: number;
+  version: string;
 }
 export interface RepoError { path: string; name: string; error: string }
 export type RepoEntry = RepoSummary | RepoError;
@@ -89,3 +92,5 @@ export interface Branch {
 export interface Stash { hash: string; message: string; time: number }
 
 export interface MergeResult { ok: true; conflicts: boolean; message: string }
+
+export interface SearchHit { hash: string; author: string; time: number; subject: string; refs: Ref[] }

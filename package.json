@@ -8,7 +8,8 @@
     "start": "npm run build && node dist/server.js",
     "dev": "npm run build && node --watch dist/server.js",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit",
-    "test": "tsc -p tsconfig.json && node --test dist/test/"
+    "test": "tsc -p tsconfig.json && node --test dist/test/",
+    "prepare": "npm run build"
   },
   "engines": {
     "node": ">=18"
@@ -18,5 +19,22 @@
   "devDependencies": {
     "@types/node": "^20.19.43",
     "typescript": "^7.0.2"
-  }
+  },
+  "bin": {
+    "branchview": "dist/server.js"
+  },
+  "files": [
+    "dist",
+    "!dist/test",
+    "!dist/**/*.map",
+    "public",
+    "!public/app.ts",
+    "config.example.json"
+  ],
+  "keywords": [
+    "git",
+    "gui",
+    "branches",
+    "dashboard"
+  ]
 }

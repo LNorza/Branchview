@@ -233,3 +233,32 @@ test('stash: guardar, listar, aplicar, pop y borrar', async () => {
   await G.stashClear(d);
   assert.strictEqual((await G.stashes(d)).length, 0);
 });
+
+test('búsqueda de commits por mensaje, autor y hash; validación', async () => {
+  const d = newRepo(); await seed(d);
+  write(d, 'b.txt', 'b'); await G.stageAll(d); await G.commit(d, 'feat: Pantalla de LOGIN');
+  run(d, 'checkout', '-q', '-b', 'otra'); write(d, 'c.txt', 'c'); await G.stageAll(d);
+  run(d, 'commit', '-qm', 'fix: algo en otra rama', '--author=Ana Pérez <ana@x>');
+  run(d, 'checkout', '-q', 'main');
+
+  assert.deepStrictEqual((await G.searchCommits(d, 'login')).map((h) => h.subject), ['feat: Pantalla de LOGIN']); // sin distinguir mayúsculas
+  assert.deepStrictEqual((await G.searchCommits(d, 'otra rama')).map((h) => h.subject), ['fix: algo en otra rama']); // ramas no actuales
+  assert.strictEqual((await G.searchCommits(d, 'ana pérez'))[0]?.author, 'Ana Pérez');
+  const full = run(d, 'rev-parse', 'HEAD');
+  assert.strictEqual((await G.searchCommits(d, full.slice(0, 7)))[0]?.hash, full);
+  assert.deepStrictEqual(await G.searchCommits(d, 'no-existe-xyz'), []);
+  assert.deepStrictEqual((await G.searchCommits(d, '.*')).length, 0); // texto literal, no regex
+  await assert.rejects(G.searchCommits(d, 'a'), /al menos 2/);
+  await assert.rejects(G.searchCommits(d, 'x'.repeat(201)), /demasiado larga/);
+});
+
+test('el fingerprint del estado cambia con cualquier modificación', async () => {
+  const d = newRepo(); await seed(d);
+  const a = (await G.summary(d)).version;
+  assert.strictEqual((await G.summary(d)).version, a);
+  write(d, 'f.txt', 'cambio\n');
+  const b = (await G.summary(d)).version; assert.notStrictEqual(b, a);
+  write(d, 'f.txt', 'otro cambio más largo\n'); // mismo archivo modificado, distinto contenido
+  const c = (await G.summary(d)).version; assert.notStrictEqual(c, b);
+  await G.stageAll(d); assert.notStrictEqual((await G.summary(d)).version, c);
+});

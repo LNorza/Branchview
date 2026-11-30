@@ -1,11 +1,12 @@
 // Lectura: status, graph, diff, ramas, stash. Escritura (solo acciones explícitas del usuario): fetch, stage/unstage, commit, push, pull (solo fast-forward),
 // ramas (crear/cambiar/borrar), merge y stash.
 import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { layout } from './graph';
-import type { Branch, Commit, CommitDetail, CommitFile, DiffKind, DiffResult, GraphData, MergeResult, Ref, RepoStatus, RepoSummary, Stash } from '../types';
+import type { Branch, Commit, CommitDetail, CommitFile, DiffKind, DiffResult, GraphData, MergeResult, Ref, RepoStatus, RepoSummary, SearchHit, Stash } from '../types';
 
 const ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' };
 
@@ -77,6 +78,7 @@ export async function status(repo: string): Promise<RepoStatus> {
   const s: RepoStatus = {
     branch: null, oid: null, upstream: null, hasUpstream: false, ahead: 0, behind: 0,
     staged: [], unstaged: [], untracked: [], conflicts: [], merging: false, mergeMessage: null,
+    fingerprint: '',
   };
   const add = (xy: string, file: string, orig?: string): void => {
     if (xy[0] !== '.') s.staged.push({ file, status: xy[0]!, orig });
@@ -105,6 +107,12 @@ export async function status(repo: string): Promise<RepoStatus> {
       s.untracked.push({ file: l.slice(2), status: '?' });
     }
   }
+  // Huella: salida de status + tamaño/fecha de los archivos tocados (detecta ediciones que no cambian el conteo).
+  const h = crypto.createHash('sha1').update(out);
+  for (const f of [...s.unstaged, ...s.untracked, ...s.staged, ...s.conflicts].slice(0, 500)) {
+    try { const st = fs.statSync(path.join(repo, f.file)); h.update(`${f.file}:${st.size}:${st.mtimeMs}`); } catch { /* borrado */ }
+  }
+  s.fingerprint = h.digest('hex').slice(0, 12);
   const mergeHead = await gitPath(repo, 'MERGE_HEAD');
   if (fs.existsSync(mergeHead)) {
     s.merging = true;
@@ -145,6 +153,7 @@ export async function summary(repo: string): Promise<RepoSummary> {
     behind: s.behind,
     changes: s.staged.length + s.unstaged.length + s.untracked.length + s.conflicts.length,
     conflicts: s.conflicts.length,
+    version: s.fingerprint + (s.merging ? 'm' : ''),
   };
 }
 
@@ -463,4 +472,30 @@ export async function stashClear(repo: string): Promise<void> {
 
 export async function stashDrop(repo: string, hash: unknown): Promise<void> {
   await git(repo, ['stash', 'drop', await stashRef(repo, hash)]);
+}
+
+// ---------- Búsqueda de commits (solo lectura) ----------
+/** Busca por mensaje, autor o hash (abreviado) en todas las ramas, remotas y tags. */
+export async function searchCommits(repo: string, rawQuery: unknown, limit = 200): Promise<SearchHit[]> {
+  const q = String(rawQuery ?? '').trim();
+  if (q.length < 2) throw new Error('Escribe al menos 2 caracteres');
+  if (q.length > 200 || q.includes('\0')) throw new Error('Búsqueda demasiado larga');
+  const remotes = (await git(repo, ['remote'])).split('\n').filter(Boolean);
+  const base = ['log', '--branches', '--remotes', '--tags', '--regexp-ignore-case', '--fixed-strings', `--max-count=${limit}`, `--format=${FMT}`];
+  const runs = [
+    git(repo, [...base, `--grep=${q}`]).catch(() => ''),
+    git(repo, [...base, `--author=${q}`]).catch(() => ''),
+  ];
+  if (HASH_RE.test(q)) {
+    runs.push(git(repo, ['log', '-n', '1', `--format=${FMT}`, q + '^{commit}', '--']).catch(() => ''));
+  }
+  const seen = new Map<string, SearchHit>();
+  for (const out of await Promise.all(runs)) {
+    for (const line of out.split('\n')) {
+      if (!line) continue;
+      const [hash = '', , author = '', at = '0', decor, subject = ''] = line.split('\x1f');
+      if (!seen.has(hash)) seen.set(hash, { hash, author, time: Number(at) * 1000, subject, refs: parseRefs(decor, remotes) });
+    }
+  }
+  return [...seen.values()].sort((a, b) => b.time - a.time).slice(0, limit);
 }

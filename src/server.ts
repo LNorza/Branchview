@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawn } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -6,8 +7,43 @@ import * as config from './lib/config';
 import * as G from './lib/git';
 import type { DiffKind, RepoEntry, ScanResult } from './types';
 
+const USAGE = `branchview — panel local para tus repos git
+
+Uso: branchview [opciones]
+
+  -p, --port <n>   Puerto (por defecto 4577; también PORT o "port" en la config)
+  -o, --open       Abre el navegador al arrancar
+  -v, --version    Muestra la versión
+  -h, --help       Muestra esta ayuda
+`;
+
+function parseArgs(argv: string[]): { port?: number; open: boolean } {
+  const out: { port?: number; open: boolean } = { open: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === '-h' || a === '--help') { console.log(USAGE); process.exit(0); }
+    else if (a === '-v' || a === '--version') {
+      console.log((JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')) as { version: string }).version);
+      process.exit(0);
+    } else if (a === '-o' || a === '--open') out.open = true;
+    else if (a === '-p' || a === '--port') {
+      const n = Number(argv[++i]);
+      if (!Number.isInteger(n) || n < 1 || n > 65535) { console.error('Puerto inválido'); process.exit(2); }
+      out.port = n;
+    } else { console.error(`Opción desconocida: ${a}\n\n${USAGE}`); process.exit(2); }
+  }
+  return out;
+}
+
+function openBrowser(url: string): void {
+  const [cmd, args]: [string, string[]] = process.platform === 'darwin' ? ['open', [url]]
+    : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]];
+  spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => { /* sin navegador disponible */ }).unref();
+}
+
+const cli = parseArgs(process.argv.slice(2));
 const cfg = config.load();
-const PORT = Number(process.env.PORT) || cfg.port || 4577;
+const PORT = Number(process.env.PORT) || cli.port || cfg.port || 4577;
 const HOST = '127.0.0.1'; // solo local: nadie más en tu red puede entrar
 const PUBLIC = path.join(__dirname, '..', 'public'); // dist/server.js -> public/
 const allowedHosts = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
@@ -121,6 +157,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     return send(res, 200, await G.commitFileDiff(requireRepo(q('path')), q('hash'), String(q('file') ?? ''), q('orig') ?? undefined));
   }
   if (m === 'GET' && p === '/api/branches') return send(res, 200, { branches: await G.branches(requireRepo(q('path'))) });
+  if (m === 'GET' && p === '/api/search') return send(res, 200, { hits: await G.searchCommits(requireRepo(q('path')), q('q')) });
   if (m === 'GET' && p === '/api/stashes') return send(res, 200, { stashes: await G.stashes(requireRepo(q('path'))) });
   if (m === 'POST' && p === '/api/fetch') {
     const body = await readBody(req);
@@ -185,4 +222,12 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, HOST, () => console.log(`branchview listo: http://localhost:${PORT}`));
+server.on('error', (e: NodeJS.ErrnoException) => {
+  console.error(e.code === 'EADDRINUSE' ? `El puerto ${PORT} ya está en uso. Prueba otro con --port.` : e.message);
+  process.exit(1);
+});
+server.listen(PORT, HOST, () => {
+  const url = `http://localhost:${PORT}`;
+  console.log(`branchview listo: ${url}  (config: ${config.FILE})`);
+  if (cli.open) openBrowser(url);
+});

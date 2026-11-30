@@ -11,9 +11,15 @@
     <div class="side-head">
       <strong>Repos</strong>
       <span>
+        <button id="btn-help" title="Atajos de teclado (?)">?</button>
+        <button id="btn-board" title="Tablero de todos los repos (b)">▦</button>
         <button id="btn-refresh-all" title="Actualizar lista">⟳</button>
         <button id="btn-add" title="Agregar repo">＋</button>
       </span>
+    </div>
+    <div class="side-tools">
+      <input id="repo-filter" type="text" placeholder="Filtrar repos…" autocomplete="off">
+      <label class="chk inl" title="Detecta cambios hechos fuera del panel y actualiza solo"><input id="auto-refresh" type="checkbox" checked> Auto</label>
     </div>
     <ul id="repo-list"></ul>
   </aside>
@@ -37,6 +43,23 @@
         <button type="button" id="add-selected" hidden>Agregar seleccionados</button>
         <button value="cancel">Cerrar</button>
       </div>
+    </form>
+  </dialog>
+  <dialog id="dlg-help">
+    <form method="dialog" class="dlg">
+      <h3>Atajos de teclado</h3>
+      <table class="keys">
+        <tr><td><kbd>/</kbd></td><td>Buscar commits</td></tr>
+        <tr><td><kbd>r</kbd></td><td>Releer el estado</td></tr>
+        <tr><td><kbd>f</kbd></td><td>Fetch del repo abierto</td></tr>
+        <tr><td><kbd>b</kbd></td><td>Abrir / cerrar el tablero</td></tr>
+        <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Repo anterior / siguiente</td></tr>
+        <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></td><td>Pestañas Cambios / Ramas / Stash</td></tr>
+        <tr><td><kbd>g</kbd> · <kbd>Esc</kbd></td><td>Volver (de commit, diff, búsqueda o tablero)</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd></td><td>Commit (en la caja de mensaje)</td></tr>
+        <tr><td><kbd>?</kbd></td><td>Esta ayuda</td></tr>
+      </table>
+      <div class="row end"><button value="cancel">Cerrar</button></div>
     </form>
   </dialog>
   <script type="module" src="app.js"></script>

@@ -1,22 +1,23 @@
-'use strict';
-const test = require('node:test');
-const assert = require('node:assert');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+import test from 'node:test';
+import assert from 'node:assert';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 // Identidad de git para los commits de prueba (antes de cargar lib/git, que copia el entorno).
 Object.assign(process.env, {
   GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t',
   GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null',
 });
-const G = require('../lib/git');
+// require (no import estático) para que el entorno quede fijado antes de cargar el módulo.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const G: typeof import('../lib/git') = require('../lib/git');
 
-const run = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+const run = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gp-')));
-const newRepo = () => { const d = tmp(); run(d, 'init', '-q', '-b', 'main'); return d; };
-const write = (d, f, c) => fs.writeFileSync(path.join(d, f), c);
+const newRepo = (): string => { const d = tmp(); run(d, 'init', '-q', '-b', 'main'); return d; };
+const write = (d: string, f: string, c: string): void => fs.writeFileSync(path.join(d, f), c);
 
 test('stage, unstage y commit (incluye repo sin commits)', async () => {
   const d = newRepo();
@@ -66,9 +67,10 @@ test('renombrado preparado se puede quitar con ambos nombres', async () => {
   await G.stage(d, ['a.txt']); await G.commit(d, 'a');
   run(d, 'mv', 'a.txt', 'b.txt'); // git mv ya lo deja preparado
   const s = await G.status(d);
-  assert.strictEqual(s.staged[0].status, 'R');
-  assert.strictEqual(s.staged[0].orig, 'a.txt');
-  await G.unstage(d, [s.staged[0].file, s.staged[0].orig]);
+  const renamed = s.staged[0]!;
+  assert.strictEqual(renamed.status, 'R');
+  assert.strictEqual(renamed.orig, 'a.txt');
+  await G.unstage(d, [renamed.file, renamed.orig]);
   assert.strictEqual((await G.status(d)).staged.length, 0);
 });
 

@@ -2,7 +2,7 @@
 
 Un panel local y ligero para ver el estado de tus repositorios git desde el navegador: **cambios pendientes, grafo de commits y qué falta por subir o bajar**, parecido al *Source Control* de VS Code pero sin abrir VS Code.
 
-- Sin dependencias: solo **Node.js ≥ 18** y `git`.
+- Sin dependencias en ejecución: solo **Node.js ≥ 18** y `git`. El código está en **TypeScript** (`typescript` es solo una herramienta de desarrollo).
 - Corre en tu máquina, no manda nada a terceros.
 - Solo escribe cuando tú pulsas un botón: preparar/quitar archivos, commit, push, pull (solo *fast-forward*) y fetch. No borra ni reescribe historia.
 
@@ -30,10 +30,11 @@ Requisitos: [Node.js](https://nodejs.org) 18 o superior y `git`.
 ```bash
 git clone https://github.com/<tu-usuario>/git-panel.git
 cd git-panel
+npm install
 npm start
 ```
 
-Abre **http://localhost:4577** en el navegador. No hay `npm install` porque no usa dependencias.
+`npm start` compila el TypeScript y arranca el servidor. Abre **http://localhost:4577** en el navegador.
 
 ## Uso
 
@@ -63,11 +64,22 @@ Los repos que eliges se guardan en `config.json` (ignorado por git, es local a c
 - Las peticiones que modifican algo exigen una cabecera propia (`X-Requested-With`).
 - La interfaz no usa `innerHTML`: mensajes de commit y nombres de archivo nunca se interpretan como HTML.
 
-## Pruebas
+## Desarrollo
 
-```bash
-npm test
+```text
+src/        servidor (Node) y lógica de git  → compila a dist/
+public/     interfaz: app.ts → app.js, más index.html y style.css
 ```
+
+| Comando | Qué hace |
+|---|---|
+| `npm start` | Compila y arranca el servidor |
+| `npm run dev` | Compila y arranca reiniciando al cambiar `dist/` |
+| `npm run build` | Solo compila (servidor y cliente) |
+| `npm run typecheck` | Verifica tipos sin generar archivos |
+| `npm test` | Compila y ejecuta las pruebas |
+
+Tras editar código hay que volver a compilar (`npm start` ya lo hace) y reiniciar el servidor.
 
 ## Hoja de ruta
 

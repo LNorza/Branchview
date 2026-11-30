@@ -1,14 +1,17 @@
-'use strict';
 // Lectura: status, graph, diff. Escritura (solo acciones explícitas del usuario): fetch, stage/unstage, commit, push, pull (solo fast-forward).
-const { execFile } = require('node:child_process');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { layout } = require('./graph');
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { layout } from './graph';
+import type { Commit, DiffKind, DiffResult, GraphData, Ref, RepoStatus, RepoSummary } from '../types';
 
 const ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' };
 
-function git(cwd, args, { timeout = 30000, okCodes = [0] } = {}) {
+export interface GitOptions { timeout?: number; okCodes?: number[] }
+export interface GitError extends Error { code?: number | string }
+
+export function git(cwd: string, args: string[], { timeout = 30000, okCodes = [0] }: GitOptions = {}): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
       'git',
@@ -17,8 +20,8 @@ function git(cwd, args, { timeout = 30000, okCodes = [0] } = {}) {
       (err, stdout, stderr) => {
         if (err && !(typeof err.code === 'number' && okCodes.includes(err.code))) {
           const text = (stderr || stdout || err.message).split('\n').filter((l) => !l.startsWith('hint:')).join('\n').trim();
-          const e = new Error(text);
-          e.code = err.code;
+          const e: GitError = new Error(text);
+          e.code = err.code ?? undefined;
           return reject(e);
         }
         resolve(stdout);
@@ -27,15 +30,15 @@ function git(cwd, args, { timeout = 30000, okCodes = [0] } = {}) {
   });
 }
 
-function expand(p) {
+function expand(p: string): string {
   if (p === '~') return os.homedir();
   if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
   return p;
 }
 
 /** Devuelve la raíz del repo que contiene `p`, o lanza error. */
-async function resolveRepo(p) {
-  const abs = path.resolve(expand(String(p || '').trim()));
+export async function resolveRepo(p: unknown): Promise<string> {
+  const abs = path.resolve(expand(String(p ?? '').trim()));
   if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) throw new Error('La carpeta no existe');
   try {
     return (await git(abs, ['rev-parse', '--show-toplevel'])).trim();
@@ -45,12 +48,12 @@ async function resolveRepo(p) {
 }
 
 /** Busca repos dentro de `root` (hasta `depth` niveles). */
-function scan(root, depth = 3, max = 200) {
-  const found = [];
+export function scan(root: string, depth = 3, max = 200): string[] {
+  const found: string[] = [];
   const skip = new Set(['node_modules', '.cache', '.npm', '.local', 'snap', '.git']);
-  (function walk(dir, d) {
+  (function walk(dir: string, d: number): void {
     if (found.length >= max) return;
-    let entries;
+    let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true });
     } catch {
@@ -68,15 +71,15 @@ function scan(root, depth = 3, max = 200) {
   return found;
 }
 
-async function status(repo) {
+export async function status(repo: string): Promise<RepoStatus> {
   const out = await git(repo, ['status', '--porcelain=v2', '--branch', '-z']);
-  const s = {
+  const s: RepoStatus = {
     branch: null, oid: null, upstream: null, hasUpstream: false, ahead: 0, behind: 0,
     staged: [], unstaged: [], untracked: [], conflicts: [],
   };
-  const add = (xy, file, orig) => {
-    if (xy[0] !== '.') s.staged.push({ file, status: xy[0], orig });
-    if (xy[1] !== '.') s.unstaged.push({ file, status: xy[1] });
+  const add = (xy: string, file: string, orig?: string): void => {
+    if (xy[0] !== '.') s.staged.push({ file, status: xy[0]!, orig });
+    if (xy[1] !== '.') s.unstaged.push({ file, status: xy[1]! });
   };
   const parts = out.split('\0');
   for (let i = 0; i < parts.length; i++) {
@@ -85,15 +88,15 @@ async function status(repo) {
     if (l.startsWith('# ')) {
       const [k, ...v] = l.slice(2).split(' ');
       if (k === 'branch.head') s.branch = v.join(' ');
-      else if (k === 'branch.oid') s.oid = v[0];
-      else if (k === 'branch.upstream') { s.upstream = v[0]; s.hasUpstream = true; }
-      else if (k === 'branch.ab') { s.ahead = Math.abs(parseInt(v[0], 10)); s.behind = Math.abs(parseInt(v[1], 10)); }
+      else if (k === 'branch.oid') s.oid = v[0] ?? null;
+      else if (k === 'branch.upstream') { s.upstream = v[0] ?? null; s.hasUpstream = true; }
+      else if (k === 'branch.ab') { s.ahead = Math.abs(parseInt(v[0]!, 10)); s.behind = Math.abs(parseInt(v[1]!, 10)); }
     } else if (l[0] === '1') {
       const f = l.split(' ');
-      add(f[1], f.slice(8).join(' '));
+      add(f[1]!, f.slice(8).join(' '));
     } else if (l[0] === '2') {
       const f = l.split(' ');
-      add(f[1], f.slice(9).join(' '), parts[++i]);
+      add(f[1]!, f.slice(9).join(' '), parts[++i]);
     } else if (l[0] === 'u') {
       const f = l.split(' ');
       s.conflicts.push({ file: f.slice(10).join(' '), status: 'U' });
@@ -104,7 +107,7 @@ async function status(repo) {
   return s;
 }
 
-async function summary(repo) {
+export async function summary(repo: string): Promise<RepoSummary> {
   const s = await status(repo);
   let unpushed = s.ahead;
   if (!s.hasUpstream) {
@@ -128,9 +131,9 @@ async function summary(repo) {
 
 const FMT = '%H%x1f%P%x1f%an%x1f%at%x1f%D%x1f%s';
 
-function parseRefs(decor, remotes) {
+function parseRefs(decor: string | undefined, remotes: string[]): Ref[] {
   if (!decor) return [];
-  const refs = [];
+  const refs: Ref[] = [];
   for (const raw of decor.split(', ')) {
     const r = raw.trim();
     if (!r) continue;
@@ -144,10 +147,10 @@ function parseRefs(decor, remotes) {
   return refs;
 }
 
-async function graph(repo, limit = 300) {
-  limit = Math.min(Math.max(parseInt(limit, 10) || 300, 10), 5000);
+export async function graph(repo: string, rawLimit: unknown = 300): Promise<GraphData> {
+  const limit = Math.min(Math.max(parseInt(String(rawLimit), 10) || 300, 10), 5000);
   const remotes = (await git(repo, ['remote'])).split('\n').filter(Boolean);
-  let logOut;
+  let logOut: string;
   try {
     logOut = await git(repo, ['log', '--branches', '--remotes', '--tags', 'HEAD', '--topo-order', `--max-count=${limit + 1}`, `--format=${FMT}`]);
   } catch {
@@ -164,8 +167,8 @@ async function graph(repo, limit = 300) {
   const unpushed = new Set(unpushedOut.split('\n').filter(Boolean));
   const unpulled = new Set(unpulledOut.split('\n').filter(Boolean));
 
-  let commits = logOut.split('\n').filter(Boolean).map((line) => {
-    const [hash, parents, author, at, decor, subject] = line.split('\x1f');
+  let commits: Commit[] = logOut.split('\n').filter(Boolean).map((line) => {
+    const [hash = '', parents, author = '', at, decor, subject = ''] = line.split('\x1f');
     return {
       hash,
       parents: parents ? parents.split(' ') : [],
@@ -184,10 +187,11 @@ async function graph(repo, limit = 300) {
 
 const MAX_DIFF = 500 * 1024;
 
-async function diff(repo, file, kind) {
+export async function diff(repo: string, file: string, kind: DiffKind): Promise<DiffResult> {
   const abs = path.resolve(repo, file);
   if (abs !== repo && !abs.startsWith(repo + path.sep)) throw new Error('Ruta fuera del repo');
-  let args, okCodes = [0];
+  let args: string[];
+  let okCodes = [0];
   if (kind === 'staged') args = ['diff', '--cached', '--no-color', '--', file];
   else if (kind === 'untracked') { args = ['diff', '--no-index', '--no-color', '--', '/dev/null', file]; okCodes = [0, 1]; }
   else args = ['diff', '--no-color', '--', file];
@@ -197,15 +201,15 @@ async function diff(repo, file, kind) {
   return { diff: out, truncated };
 }
 
-async function fetchAll(repo) {
+export async function fetchAll(repo: string): Promise<void> {
   await git(repo, ['fetch', '--all', '--prune'], { timeout: 90000 });
 }
 
 /** Valida que cada ruta sea un string no vacío dentro del repo. */
-function safeFiles(repo, files) {
+function safeFiles(repo: string, files: unknown): string[] {
   if (!Array.isArray(files) || !files.length) throw new Error('No se indicaron archivos');
   if (files.length > 5000) throw new Error('Demasiados archivos');
-  return files.map((f) => {
+  return files.map((f: unknown) => {
     if (typeof f !== 'string' || !f || f.includes('\0')) throw new Error('Ruta inválida');
     if (!path.resolve(repo, f).startsWith(repo + path.sep)) throw new Error('Ruta fuera del repo');
     return f;
@@ -213,25 +217,25 @@ function safeFiles(repo, files) {
 }
 
 // --literal-pathspecs: los nombres se toman tal cual (sin globs ni magia de pathspec).
-async function stage(repo, files) {
+export async function stage(repo: string, files: unknown): Promise<void> {
   await git(repo, ['--literal-pathspecs', 'add', '--', ...safeFiles(repo, files)]);
 }
-async function unstage(repo, files) {
+export async function unstage(repo: string, files: unknown): Promise<void> {
   await git(repo, ['--literal-pathspecs', 'reset', '-q', '--', ...safeFiles(repo, files)]);
 }
-async function stageAll(repo) { await git(repo, ['add', '-A']); }
-async function unstageAll(repo) { await git(repo, ['reset', '-q']); }
+export async function stageAll(repo: string): Promise<void> { await git(repo, ['add', '-A']); }
+export async function unstageAll(repo: string): Promise<void> { await git(repo, ['reset', '-q']); }
 
 /** Hace commit de lo que está preparado (staged). Devuelve el hash corto. */
-async function commit(repo, message) {
-  message = String(message || '').trim();
+export async function commit(repo: string, rawMessage: unknown): Promise<string> {
+  const message = String(rawMessage ?? '').trim();
   if (!message) throw new Error('El mensaje del commit no puede estar vacío');
   if (!(await git(repo, ['diff', '--cached', '--name-only'])).trim()) throw new Error('No hay cambios preparados (staged)');
   await git(repo, ['commit', '-m', message], { timeout: 120000 });
   return (await git(repo, ['rev-parse', '--short', 'HEAD'])).trim();
 }
 
-async function push(repo) {
+export async function push(repo: string): Promise<void> {
   const s = await status(repo);
   if (!s.branch || s.branch === '(detached)') throw new Error('HEAD desprendido: cambia a una rama para hacer push');
   if (s.hasUpstream) { await git(repo, ['push'], { timeout: 120000 }); return; }
@@ -243,15 +247,13 @@ async function push(repo) {
 }
 
 /** Solo fast-forward: nunca crea merges ni reescribe historia. */
-async function pull(repo) {
+export async function pull(repo: string): Promise<void> {
   const s = await status(repo);
   if (!s.hasUpstream) throw new Error('La rama no tiene upstream: nada que bajar');
   try {
     await git(repo, ['pull', '--ff-only'], { timeout: 120000 });
   } catch (e) {
-    if (/fast-forward/i.test(e.message)) e.message += '\n\nLas ramas divergieron: resuélvelo con merge/rebase desde la terminal.';
+    if (e instanceof Error && /fast-forward/i.test(e.message)) e.message += '\n\nLas ramas divergieron: resuélvelo con merge/rebase desde la terminal.';
     throw e;
   }
 }
-
-module.exports = { git, resolveRepo, scan, status, summary, graph, diff, fetchAll, stage, unstage, stageAll, unstageAll, commit, push, pull };

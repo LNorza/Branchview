@@ -1,76 +1,80 @@
 #!/usr/bin/env node
-'use strict';
-const http = require('node:http');
-const fs = require('node:fs');
-const path = require('node:path');
-const config = require('./lib/config');
-const G = require('./lib/git');
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import * as config from './lib/config';
+import * as G from './lib/git';
+import type { DiffKind, RepoEntry, ScanResult } from './types';
 
 const cfg = config.load();
 const PORT = Number(process.env.PORT) || cfg.port || 4577;
 const HOST = '127.0.0.1'; // solo local: nadie más en tu red puede entrar
-const PUBLIC = path.join(__dirname, 'public');
+const PUBLIC = path.join(__dirname, '..', 'public'); // dist/server.js -> public/
 const allowedHosts = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 
-const MIME = {
+const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
 };
 
+type Body = Record<string, unknown>;
+
 class HttpError extends Error {
-  constructor(status, msg) { super(msg); this.status = status; }
+  constructor(public status: number, msg: string) { super(msg); }
 }
 
-function send(res, status, body) {
+function send(res: http.ServerResponse, status: number, body: unknown): void {
   const data = JSON.stringify(body);
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(data);
 }
 
-function readBody(req) {
+function readBody(req: http.IncomingMessage): Promise<Body> {
   return new Promise((resolve, reject) => {
     let size = 0;
-    const chunks = [];
-    req.on('data', (c) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => {
       size += c.length;
       if (size > 64 * 1024) { reject(new HttpError(413, 'Cuerpo demasiado grande')); req.destroy(); return; }
       chunks.push(c);
     });
     req.on('end', () => {
-      try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); }
-      catch { reject(new HttpError(400, 'JSON inválido')); }
+      try {
+        const parsed: unknown = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+        resolve(parsed && typeof parsed === 'object' ? (parsed as Body) : {});
+      } catch { reject(new HttpError(400, 'JSON inválido')); }
     });
     req.on('error', reject);
   });
 }
 
 /** Solo se opera sobre repos que el usuario agregó a su lista. */
-function requireRepo(p) {
-  const abs = path.resolve(String(p || ''));
+function requireRepo(p: unknown): string {
+  const abs = path.resolve(String(p ?? ''));
   if (!cfg.repos.includes(abs)) throw new HttpError(404, 'Repo no está en tu lista');
   return abs;
 }
 
-const persist = () => config.save({ port: cfg.port, repos: cfg.repos });
+const persist = (): void => config.save({ port: cfg.port, repos: cfg.repos });
 
-async function api(req, res, url) {
+async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
   const p = url.pathname;
   const m = req.method;
   if (m !== 'GET' && req.headers['x-requested-with'] !== 'gitpanel') throw new HttpError(403, 'Petición no permitida');
-  const q = (k) => url.searchParams.get(k);
+  const q = (k: string): string | null => url.searchParams.get(k);
 
   if (m === 'GET' && p === '/api/repos') {
-    const list = await Promise.all(
-      cfg.repos.map((r) =>
-        G.summary(r).catch((e) => ({ path: r, name: path.basename(r), error: e.message }))
+    const list: RepoEntry[] = await Promise.all(
+      cfg.repos.map((r): Promise<RepoEntry> =>
+        G.summary(r).catch((e: unknown) => ({ path: r, name: path.basename(r), error: e instanceof Error ? e.message : String(e) }))
       )
     );
     return send(res, 200, { repos: list });
   }
   if (m === 'POST' && p === '/api/repos') {
     const body = await readBody(req);
-    const paths = Array.isArray(body.paths) ? body.paths : [body.path];
-    const added = [];
+    const paths: unknown[] = Array.isArray(body.paths) ? body.paths : [body.path];
+    const added: string[] = [];
     for (const raw of paths) {
       const root = await G.resolveRepo(raw);
       if (!cfg.repos.includes(root)) { cfg.repos.push(root); added.push(root); }
@@ -80,28 +84,29 @@ async function api(req, res, url) {
   }
   if (m === 'DELETE' && p === '/api/repos') {
     const body = await readBody(req);
-    const abs = path.resolve(String(body.path || ''));
+    const abs = path.resolve(String(body.path ?? ''));
     cfg.repos = cfg.repos.filter((r) => r !== abs);
     persist();
     return send(res, 200, { ok: true });
   }
   if (m === 'POST' && p === '/api/scan') {
     const body = await readBody(req);
-    const found = G.scan(String(body.path || '')).map((r) => ({ path: r, name: path.basename(r), added: cfg.repos.includes(r) }));
+    const found: ScanResult[] = G.scan(String(body.path ?? '')).map((r) => ({ path: r, name: path.basename(r), added: cfg.repos.includes(r) }));
     return send(res, 200, { found });
   }
   if (m === 'GET' && p === '/api/status') return send(res, 200, await G.status(requireRepo(q('path'))));
   if (m === 'GET' && p === '/api/graph') return send(res, 200, await G.graph(requireRepo(q('path')), q('limit')));
   if (m === 'GET' && p === '/api/diff') {
-    const kind = ['staged', 'unstaged', 'untracked'].includes(q('kind')) ? q('kind') : 'unstaged';
-    return send(res, 200, await G.diff(requireRepo(q('path')), String(q('file') || ''), kind));
+    const k = q('kind');
+    const kind: DiffKind = k === 'staged' || k === 'untracked' ? k : 'unstaged';
+    return send(res, 200, await G.diff(requireRepo(q('path')), String(q('file') ?? ''), kind));
   }
   if (m === 'POST' && p === '/api/fetch') {
     const body = await readBody(req);
     await G.fetchAll(requireRepo(body.path));
     return send(res, 200, { ok: true });
   }
-  if (m === 'POST' && ['/api/stage', '/api/unstage'].includes(p)) {
+  if (m === 'POST' && (p === '/api/stage' || p === '/api/unstage')) {
     const body = await readBody(req);
     const repo = requireRepo(body.path);
     const on = p === '/api/stage';
@@ -126,7 +131,7 @@ async function api(req, res, url) {
   throw new HttpError(404, 'No encontrado');
 }
 
-function serveStatic(req, res, url) {
+function serveStatic(req: http.IncomingMessage, res: http.ServerResponse, url: URL): void {
   if (req.method !== 'GET') throw new HttpError(405, 'Método no permitido');
   const rel = url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname);
   const file = path.normalize(path.join(PUBLIC, rel));
@@ -143,12 +148,12 @@ function serveStatic(req, res, url) {
 
 const server = http.createServer(async (req, res) => {
   try {
-    if (!allowedHosts.has(req.headers.host)) throw new HttpError(403, 'Host no permitido');
-    const url = new URL(req.url, 'http://localhost');
+    if (!req.headers.host || !allowedHosts.has(req.headers.host)) throw new HttpError(403, 'Host no permitido');
+    const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname.startsWith('/api/')) await api(req, res, url);
     else serveStatic(req, res, url);
   } catch (e) {
-    if (!res.headersSent) send(res, e.status || 500, { error: e.message });
+    if (!res.headersSent) send(res, e instanceof HttpError ? e.status : 500, { error: e instanceof Error ? e.message : String(e) });
     else res.end();
   }
 });

@@ -5,10 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-// Identidad de git para los commits de prueba (antes de cargar lib/git, que copia el entorno).
+// Entorno de git aislado para las pruebas (antes de cargar lib/git, que copia el entorno):
+// identidad fija, sin configuración de sistema (p. ej. autocrlf de Git for Windows) y con una config global vacía.
+// Un archivo vacío en lugar de /dev/null u os.devNull: en Windows git no puede abrir "\\.\nul".
+const emptyConfig = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gp-cfg-')), 'gitconfig');
+fs.writeFileSync(emptyConfig, '');
 Object.assign(process.env, {
   GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t',
-  GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull,
+  GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_NOSYSTEM: '1',
 });
 // require (no import estático) para que el entorno quede fijado antes de cargar el módulo.
 // eslint-disable-next-line @typescript-eslint/no-require-imports

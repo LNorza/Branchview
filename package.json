@@ -1,5 +1,5 @@
 {
-  "name": "git-panel",
+  "name": "branchview",
   "version": "0.1.0",
   "description": "Panel local y ligero para ver repos git: cambios pendientes, grafo de commits y qué falta por subir.",
   "main": "dist/server.js",

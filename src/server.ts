@@ -60,7 +60,7 @@ const persist = (): void => config.save({ port: cfg.port, repos: cfg.repos });
 async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
   const p = url.pathname;
   const m = req.method;
-  if (m !== 'GET' && req.headers['x-requested-with'] !== 'gitpanel') throw new HttpError(403, 'Petición no permitida');
+  if (m !== 'GET' && req.headers['x-requested-with'] !== 'branchview') throw new HttpError(403, 'Petición no permitida');
   const q = (k: string): string | null => url.searchParams.get(k);
 
   if (m === 'GET' && p === '/api/repos') {
@@ -158,4 +158,4 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, HOST, () => console.log(`git-panel listo: http://localhost:${PORT}`));
+server.listen(PORT, HOST, () => console.log(`branchview listo: http://localhost:${PORT}`));

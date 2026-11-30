@@ -55,7 +55,7 @@ async function api<T = Record<string, never>>(url: string, opts: ApiOptions = {}
   const method = opts.method ?? 'GET';
   const init: RequestInit = { method, headers: {} };
   if (method !== 'GET') {
-    init.headers = { 'X-Requested-With': 'gitpanel', 'Content-Type': 'application/json' };
+    init.headers = { 'X-Requested-With': 'branchview', 'Content-Type': 'application/json' };
     init.body = JSON.stringify(opts.body ?? {});
   }
   const r = await fetch(url, init);
@@ -74,7 +74,7 @@ async function loadRepos(): Promise<void> {
   renderSidebar();
   if (!state.current && repos.length) {
     let last: string | null = null;
-    try { last = localStorage.getItem('gp.last'); } catch { /* sin localStorage */ }
+    try { last = localStorage.getItem('bv.last'); } catch { /* sin localStorage */ }
     void selectRepo((repos.find((r) => r.path === last) ?? repos[0]!).path);
   } else if (state.current && !repos.some((r) => r.path === state.current)) {
     state.current = null;
@@ -110,7 +110,7 @@ async function removeRepo(r: RepoEntry): Promise<void> {
 // ---------- Repo ----------
 async function selectRepo(p: string): Promise<void> {
   state.current = p; state.limit = 300; state.view = 'graph'; state.diff = null;
-  try { localStorage.setItem('gp.last', p); } catch { /* sin localStorage */ }
+  try { localStorage.setItem('bv.last', p); } catch { /* sin localStorage */ }
   renderSidebar();
   await loadRepo();
 }

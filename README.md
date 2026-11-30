@@ -1,4 +1,4 @@
-# Git Panel
+# Branchview
 
 Un panel local y ligero para ver el estado de tus repositorios git desde el navegador: **cambios pendientes, grafo de commits y qué falta por subir o bajar**, parecido al *Source Control* de VS Code pero sin abrir VS Code.
 
@@ -28,8 +28,8 @@ Las alternativas existentes (lazygit, Sublime Merge, GitKraken, etc.) son buenas
 Requisitos: [Node.js](https://nodejs.org) 18 o superior y `git`.
 
 ```bash
-git clone https://github.com/<tu-usuario>/git-panel.git
-cd git-panel
+git clone https://github.com/LNorza/Branchview.git
+cd Branchview
 npm install
 npm start
 ```
@@ -54,7 +54,7 @@ Los repos que eliges se guardan en `config.json` (ignorado por git, es local a c
 | Variable | Uso |
 |---|---|
 | `PORT=5000 npm start` | Cambiar el puerto (por defecto 4577) |
-| `GITPANEL_CONFIG=/ruta/config.json` | Usar otro archivo de configuración |
+| `BRANCHVIEW_CONFIG=/ruta/config.json` | Usar otro archivo de configuración |
 
 ## Seguridad
 

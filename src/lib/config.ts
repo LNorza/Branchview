@@ -4,7 +4,7 @@ import path from 'node:path';
 export interface Config { port: number | undefined; repos: string[] }
 
 // dist/lib/config.js -> raíz del proyecto
-export const FILE = process.env.GITPANEL_CONFIG || path.join(__dirname, '..', '..', 'config.json');
+export const FILE = process.env.BRANCHVIEW_CONFIG || path.join(__dirname, '..', '..', 'config.json');
 
 export function load(): Config {
   try {

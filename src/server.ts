@@ -68,6 +68,7 @@ const WRITE_ACTIONS = new Map<string, Action>([
   ['/api/stash-push', (r, b) => G.stashPush(r, b.message, b.untracked === true)],
   ['/api/stash-apply', (r, b) => G.stashApply(r, b.hash, false)],
   ['/api/stash-pop', (r, b) => G.stashApply(r, b.hash, true)],
+  ['/api/stash-clear', (r) => G.stashClear(r)],
   ['/api/stash-drop', (r, b) => G.stashDrop(r, b.hash)],
 ]);
 

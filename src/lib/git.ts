@@ -455,6 +455,12 @@ export async function stashApply(repo: string, hash: unknown, drop: boolean): Pr
   await git(repo, ['stash', drop ? 'pop' : 'apply', await stashRef(repo, hash)]);
 }
 
+/** Elimina todos los stash. No se puede deshacer. */
+export async function stashClear(repo: string): Promise<void> {
+  if (!(await stashes(repo)).length) throw new Error('No hay nada guardado en el stash');
+  await git(repo, ['stash', 'clear']);
+}
+
 export async function stashDrop(repo: string, hash: unknown): Promise<void> {
   await git(repo, ['stash', 'drop', await stashRef(repo, hash)]);
 }

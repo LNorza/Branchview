@@ -226,4 +226,10 @@ test('stash: guardar, listar, aplicar, pop y borrar', async () => {
   write(d, 'f.txt', 'otro\n'); await G.stashPush(d, '', false);
   list = await G.stashes(d); await G.stashDrop(d, list[0]!.hash);
   assert.strictEqual((await G.stashes(d)).length, 0);
+
+  await assert.rejects(G.stashClear(d), /nada guardado/);
+  for (const n of ['1', '2', '3']) { write(d, 'f.txt', n + '\n'); await G.stashPush(d, n, false); }
+  assert.strictEqual((await G.stashes(d)).length, 3);
+  await G.stashClear(d);
+  assert.strictEqual((await G.stashes(d)).length, 0);
 });

@@ -46,7 +46,7 @@ npm start
 6. **Detalle de commit:** haz clic en un commit del grafo para ver su mensaje completo, autor, fecha, padres y los archivos que tocó; al elegir un archivo ves su diff dentro de ese commit. Vuelves con **← Grafo** o `Esc`. En merges se compara contra el primer padre.
 7. **Ramas** (pestaña del panel derecho): crea una rama desde la actual, cambia de rama (una remota crea su rama local con seguimiento), **fusiona** otra rama en la actual con confirmación y elimina ramas locales (`git branch -d`; si tiene commits sin fusionar te lo advierte antes de forzar).
 8. **Merge con conflictos:** queda un aviso arriba con **Abortar merge**. Resuelve los archivos en tu editor, márcalos como resueltos (**+**) y haz **Commit del merge** (el mensaje ya viene propuesto).
-9. **Stash** (pestaña): guarda tus cambios con mensaje (opcionalmente los archivos sin seguimiento), y luego **Aplicar** (conserva el stash), **Pop** (lo elimina) o **×**. Clic en un stash para ver qué contiene.
+9. **Stash** (pestaña): guarda tus cambios con mensaje (opcionalmente los archivos sin seguimiento), y luego **Aplicar** (conserva el stash), **Pop** (lo elimina) o **×**; **Vaciar** elimina todos (con confirmación). Clic en un stash para ver qué contiene.
 10. El botón **⟳** relee el estado local. También se actualiza al volver a la ventana.
 
 Quitar un repo de la lista (`×`) **no borra nada** en disco.

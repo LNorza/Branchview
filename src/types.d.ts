@@ -13,6 +13,9 @@ export interface RepoStatus {
   unstaged: FileChange[];
   untracked: FileChange[];
   conflicts: FileChange[];
+  /** Hay un merge sin terminar (conflictos o a la espera del commit). */
+  merging: boolean;
+  mergeMessage: string | null;
 }
 
 export interface RepoSummary {
@@ -67,3 +70,22 @@ export interface CommitDetail {
   files: CommitFile[];
   filesTruncated: boolean;
 }
+
+export interface Branch {
+  /** Nombre corto: `main` (local) u `origin/main` (remota). */
+  name: string;
+  kind: 'local' | 'remote';
+  current: boolean;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  /** El upstream configurado ya no existe en el remoto. */
+  gone: boolean;
+  hash: string;
+  subject: string;
+  time: number;
+}
+
+export interface Stash { hash: string; message: string; time: number }
+
+export interface MergeResult { ok: true; conflicts: boolean; message: string }

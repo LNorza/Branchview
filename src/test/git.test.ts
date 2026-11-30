@@ -137,3 +137,93 @@ test('detalle de commit: archivos tocados, raíz, renombrado, merge y diff', asy
   await assert.rejects(G.commitDetail(d, 'deadbeef'), /no encontrado/);
   await assert.rejects(G.commitFileDiff(d, h2, '../x'), /fuera del repo/);
 });
+
+const seed = async (d: string): Promise<void> => { write(d, 'f.txt', 'base\n'); await G.stageAll(d); await G.commit(d, 'base'); };
+
+test('ramas: listar, crear, cambiar, borrar y validar nombres', async () => {
+  const d = newRepo(); await seed(d);
+  await assert.rejects(G.createBranch(d, 'mala rama'), /no es un nombre/);
+  await assert.rejects(G.createBranch(d, '--force'), /no es un nombre/);
+  await assert.rejects(G.createBranch(d, 'main'), /ya existe/);
+  await G.createBranch(d, 'feat/x');
+  assert.strictEqual((await G.status(d)).branch, 'feat/x');
+  const list = await G.branches(d);
+  assert.deepStrictEqual(list.map((b) => b.name).sort(), ['feat/x', 'main']);
+  assert.strictEqual(list.find((b) => b.current)?.name, 'feat/x');
+
+  await G.switchBranch(d, 'main');
+  assert.strictEqual((await G.status(d)).branch, 'main');
+  await assert.rejects(G.switchBranch(d, 'no-existe'), /no existe/);
+  await assert.rejects(G.switchBranch(d, '-c'), /inválido/);
+  await assert.rejects(G.deleteBranch(d, 'main'), /rama actual/);
+
+  await G.switchBranch(d, 'feat/x'); write(d, 'g.txt', 'g'); await G.stageAll(d); await G.commit(d, 'solo en x');
+  await G.switchBranch(d, 'main');
+  await assert.rejects(G.deleteBranch(d, 'feat/x'), /not fully merged/); // sin fusionar: -d se niega
+  await G.deleteBranch(d, 'feat/x', true);
+  assert.deepStrictEqual((await G.branches(d)).map((b) => b.name), ['main']);
+});
+
+test('ramas remotas: cambiar crea la rama local con seguimiento', async () => {
+  const remote = tmp(); run(remote, 'init', '-q', '--bare', '-b', 'main');
+  const a = newRepo(); await seed(a); run(a, 'remote', 'add', 'origin', remote);
+  run(a, 'push', '-q', '-u', 'origin', 'main'); run(a, 'push', '-q', 'origin', 'main:otra');
+  await G.fetchAll(a);
+  const names = (await G.branches(a)).map((b) => `${b.kind}:${b.name}`).sort();
+  assert.deepStrictEqual(names, ['local:main', 'remote:origin/main', 'remote:origin/otra']); // sin origin/HEAD
+  await G.switchBranch(a, 'origin/otra');
+  const s = await G.status(a);
+  assert.strictEqual(s.branch, 'otra'); assert.strictEqual(s.upstream, 'origin/otra');
+});
+
+test('merge limpio, con conflicto, abortar y cerrar el merge con commit', async () => {
+  const d = newRepo(); await seed(d);
+  run(d, 'checkout', '-q', '-b', 'x'); write(d, 'f.txt', 'rama\n'); await G.stageAll(d); await G.commit(d, 'en x');
+  run(d, 'checkout', '-q', 'main'); write(d, 'otro.txt', 'o'); await G.stageAll(d); await G.commit(d, 'en main');
+  write(d, 'f.txt', 'main\n'); await G.stageAll(d); await G.commit(d, 'main toca f');
+
+  const r = await G.mergeBranch(d, 'x'); // f.txt cambió en ambas
+  assert.strictEqual(r.conflicts, true);
+  let s = await G.status(d);
+  assert.ok(s.merging); assert.strictEqual(s.conflicts.length, 1); assert.match(s.mergeMessage ?? '', /Merge branch 'x'/);
+  await assert.rejects(G.mergeBranch(d, 'x'), /merge en curso/);
+  await assert.rejects(G.commit(d, 'x'), /conflictos sin resolver/);
+
+  await G.mergeAbort(d);
+  s = await G.status(d); assert.strictEqual(s.merging, false); assert.strictEqual(s.conflicts.length, 0);
+  await assert.rejects(G.mergeAbort(d), /No hay ningún merge/);
+
+  await G.mergeBranch(d, 'x'); write(d, 'f.txt', 'resuelto\n'); await G.stage(d, ['f.txt']);
+  await G.commit(d, "Merge branch 'x'");
+  assert.strictEqual((await G.status(d)).merging, false);
+  assert.strictEqual(run(d, 'rev-list', '--parents', '-n', '1', 'HEAD').split(' ').length, 3); // 2 padres
+
+  run(d, 'checkout', '-q', '-b', 'limpia', 'HEAD~1'); write(d, 'l.txt', 'l'); await G.stageAll(d); await G.commit(d, 'l');
+  run(d, 'checkout', '-q', 'main');
+  assert.strictEqual((await G.mergeBranch(d, 'limpia')).conflicts, false);
+});
+
+test('stash: guardar, listar, aplicar, pop y borrar', async () => {
+  const d = newRepo(); await seed(d);
+  await assert.rejects(G.stashPush(d, 'nada', false), /No hay cambios/);
+  write(d, 'nuevo.txt', 'n');
+  await assert.rejects(G.stashPush(d, '', false), /sin seguimiento/);
+  write(d, 'f.txt', 'cambio\n');
+  await G.stashPush(d, 'mi trabajo', true);
+  assert.strictEqual(fs.existsSync(path.join(d, 'nuevo.txt')), false); // -u también lo guardó
+  assert.strictEqual(fs.readFileSync(path.join(d, 'f.txt'), 'utf8'), 'base\n');
+  let list = await G.stashes(d);
+  assert.strictEqual(list.length, 1); assert.match(list[0]!.message, /mi trabajo/);
+
+  await G.stashApply(d, list[0]!.hash, false);
+  assert.strictEqual(fs.readFileSync(path.join(d, 'f.txt'), 'utf8'), 'cambio\n');
+  assert.strictEqual((await G.stashes(d)).length, 1); // apply conserva el stash
+  run(d, 'checkout', '--', 'f.txt'); fs.rmSync(path.join(d, 'nuevo.txt'));
+  await G.stashApply(d, list[0]!.hash, true); // pop lo elimina
+  assert.strictEqual((await G.stashes(d)).length, 0);
+
+  await assert.rejects(G.stashDrop(d, list[0]!.hash), /ya no existe/);
+  write(d, 'f.txt', 'otro\n'); await G.stashPush(d, '', false);
+  list = await G.stashes(d); await G.stashDrop(d, list[0]!.hash);
+  assert.strictEqual((await G.stashes(d)).length, 0);
+});

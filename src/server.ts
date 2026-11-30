@@ -57,6 +57,20 @@ function requireRepo(p: unknown): string {
 
 const persist = (): void => config.save({ port: cfg.port, repos: cfg.repos });
 
+type Action = (repo: string, body: Body) => Promise<object | void>;
+/** Acciones de ramas, merge y stash: POST con { path, ... }. */
+const WRITE_ACTIONS = new Map<string, Action>([
+  ['/api/branch-create', (r, b) => G.createBranch(r, b.name)],
+  ['/api/branch-switch', (r, b) => G.switchBranch(r, b.name)],
+  ['/api/branch-delete', (r, b) => G.deleteBranch(r, b.name, b.force === true)],
+  ['/api/merge', (r, b) => G.mergeBranch(r, b.name)],
+  ['/api/merge-abort', (r) => G.mergeAbort(r)],
+  ['/api/stash-push', (r, b) => G.stashPush(r, b.message, b.untracked === true)],
+  ['/api/stash-apply', (r, b) => G.stashApply(r, b.hash, false)],
+  ['/api/stash-pop', (r, b) => G.stashApply(r, b.hash, true)],
+  ['/api/stash-drop', (r, b) => G.stashDrop(r, b.hash)],
+]);
+
 async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
   const p = url.pathname;
   const m = req.method;
@@ -105,6 +119,8 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   if (m === 'GET' && p === '/api/commit-diff') {
     return send(res, 200, await G.commitFileDiff(requireRepo(q('path')), q('hash'), String(q('file') ?? ''), q('orig') ?? undefined));
   }
+  if (m === 'GET' && p === '/api/branches') return send(res, 200, { branches: await G.branches(requireRepo(q('path'))) });
+  if (m === 'GET' && p === '/api/stashes') return send(res, 200, { stashes: await G.stashes(requireRepo(q('path'))) });
   if (m === 'POST' && p === '/api/fetch') {
     const body = await readBody(req);
     await G.fetchAll(requireRepo(body.path));
@@ -131,6 +147,12 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     const body = await readBody(req);
     await G.pull(requireRepo(body.path));
     return send(res, 200, { ok: true });
+  }
+  if (m === 'POST' && p.startsWith('/api/') && WRITE_ACTIONS.has(p)) {
+    const body = await readBody(req);
+    const repo = requireRepo(body.path);
+    const result = await WRITE_ACTIONS.get(p)!(repo, body);
+    return send(res, 200, result ?? { ok: true });
   }
   throw new HttpError(404, 'No encontrado');
 }

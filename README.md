@@ -4,7 +4,7 @@ Un panel local y ligero para ver el estado de tus repositorios git desde el nave
 
 - Sin dependencias en ejecución: solo **Node.js ≥ 18** y `git`. El código está en **TypeScript** (`typescript` es solo una herramienta de desarrollo).
 - Corre en tu máquina, no manda nada a terceros.
-- Solo escribe cuando tú pulsas un botón: preparar/quitar archivos, commit, push, pull (solo *fast-forward*) y fetch. No borra ni reescribe historia.
+- Solo escribe cuando tú pulsas un botón: preparar/quitar archivos, commit, push, pull (solo *fast-forward*), fetch, ramas, merge y stash. No reescribe historia (sin rebase ni `reset --hard`).
 
 ## ¿Por qué existe?
 
@@ -44,7 +44,10 @@ npm start
 4. **Preparar y commitear:** pasa el cursor sobre un archivo y pulsa **+** (stage) o **−** (unstage); cada sección tiene un botón para hacerlo con todos. Escribe el mensaje y pulsa **Commit** (o `Ctrl+Enter`). Solo se commitea lo preparado.
 5. **Push / Pull:** *Push* sube la rama (si no tiene upstream, la publica con `git push -u origin HEAD`). *Pull* usa `git pull --ff-only`: solo avanza si no hay divergencia; si las ramas divergieron te avisa y lo resuelves desde la terminal (merge/rebase llegan en la Fase 3).
 6. **Detalle de commit:** haz clic en un commit del grafo para ver su mensaje completo, autor, fecha, padres y los archivos que tocó; al elegir un archivo ves su diff dentro de ese commit. Vuelves con **← Grafo** o `Esc`. En merges se compara contra el primer padre.
-7. El botón **⟳** relee el estado local. También se actualiza al volver a la ventana.
+7. **Ramas** (pestaña del panel derecho): crea una rama desde la actual, cambia de rama (una remota crea su rama local con seguimiento), **fusiona** otra rama en la actual con confirmación y elimina ramas locales (`git branch -d`; si tiene commits sin fusionar te lo advierte antes de forzar).
+8. **Merge con conflictos:** queda un aviso arriba con **Abortar merge**. Resuelve los archivos en tu editor, márcalos como resueltos (**+**) y haz **Commit del merge** (el mensaje ya viene propuesto).
+9. **Stash** (pestaña): guarda tus cambios con mensaje (opcionalmente los archivos sin seguimiento), y luego **Aplicar** (conserva el stash), **Pop** (lo elimina) o **×**. Clic en un stash para ver qué contiene.
+10. El botón **⟳** relee el estado local. También se actualiza al volver a la ventana.
 
 Quitar un repo de la lista (`×`) **no borra nada** en disco.
 
@@ -86,7 +89,7 @@ Tras editar código hay que volver a compilar (`npm start` ya lo hace) y reinici
 
 - [x] **Fase 1:** visualización (repos, cambios pendientes, grafo, fetch)
 - [x] **Fase 2:** acciones básicas (stage/unstage, commit, push, pull)
-- [ ] **Fase 3:** ramas, merge, stash y ~~detalle de commit~~ *(el detalle de commit ya está hecho)*
+- [x] **Fase 3:** ramas, merge, stash y detalle de commit
 - [ ] **Fase 4:** refresco automático, tablero multi-repo, búsqueda, atajos y empaquetado
 
 ## Licencia

@@ -1,4 +1,4 @@
-import type { CommitDetail, CommitFile, DiffKind, DiffResult, FileChange, GraphData, RepoEntry, RepoStatus, ScanResult } from '../src/types';
+import type { Branch, CommitDetail, CommitFile, DiffKind, DiffResult, FileChange, GraphData, RepoEntry, RepoStatus, ScanResult, MergeResult, Stash } from '../src/types';
 
 interface PatchState extends Partial<DiffResult> { loading?: boolean; error?: string }
 interface DiffState extends PatchState { file: string; kind: DiffKind }
@@ -13,10 +13,16 @@ interface AppState {
   diff: DiffState | null;
   commit: CommitView | null;
   scrolls: Record<string, number>;
+  branches: Branch[];
+  stashes: Stash[];
+  tab: 'changes' | 'branches' | 'stash';
+  newBranch: string;
+  stashMsg: string;
+  stashUntracked: boolean;
   drafts: Record<string, string>;
   busy: boolean;
 }
-const state: AppState = { repos: [], current: null, status: null, graph: null, limit: 300, view: 'graph', diff: null, commit: null, scrolls: {}, drafts: {}, busy: false };
+const state: AppState = { repos: [], current: null, status: null, graph: null, limit: 300, view: 'graph', diff: null, commit: null, scrolls: {}, drafts: {}, busy: false, branches: [], stashes: [], tab: 'changes', newBranch: '', stashMsg: '', stashUntracked: true };
 
 function $<T extends HTMLElement = HTMLElement>(sel: string): T {
   const el = document.querySelector<T>(sel);
@@ -113,7 +119,7 @@ async function removeRepo(r: RepoEntry): Promise<void> {
 
 // ---------- Repo ----------
 async function selectRepo(p: string): Promise<void> {
-  state.current = p; state.limit = 300; state.view = 'graph'; state.diff = null; state.commit = null; state.scrolls = {};
+  state.current = p; state.limit = 300; state.view = 'graph'; state.diff = null; state.commit = null; state.scrolls = {}; state.tab = 'changes';
   try { localStorage.setItem('bv.last', p); } catch { /* sin localStorage */ }
   renderSidebar();
   await loadRepo();
@@ -123,12 +129,14 @@ async function loadRepo(): Promise<void> {
   const p = state.current;
   if (!p) return;
   try {
-    const [status, graph] = await Promise.all([
+    const [status, graph, br, st] = await Promise.all([
       api<RepoStatus>('/api/status?' + qs({ path: p })),
       api<GraphData>('/api/graph?' + qs({ path: p, limit: state.limit })),
+      api<{ branches: Branch[] }>('/api/branches?' + qs({ path: p })).catch(() => ({ branches: [] as Branch[] })),
+      api<{ stashes: Stash[] }>('/api/stashes?' + qs({ path: p })).catch(() => ({ stashes: [] as Stash[] })),
     ]);
     if (state.current !== p) return;
-    state.status = status; state.graph = graph;
+    state.status = status; state.graph = graph; state.branches = br.branches; state.stashes = st.stashes;
     renderMain();
   } catch (e) {
     $('#main').replaceChildren(h('div', { class: 'empty' }, '⚠ ' + errMsg(e)));
@@ -161,13 +169,14 @@ function renderMain(): void {
 
   const center = state.view === 'commit' && state.commit ? renderCommit(state.commit)
     : state.view === 'diff' && state.diff ? renderDiff(state.diff) : renderGraph(g);
-  const body = h('div', { class: 'body' }, center, renderChanges(s));
+  const body = h('div', { class: 'body' }, center, renderPanel(s));
   // Conserva la posición de scroll de las listas al volver a pintar (refrescos, cambio de vista).
   for (const sel of KEEP_SCROLL) { const old = document.querySelector(sel); if (old) state.scrolls[sel] = old.scrollTop; }
-  $('#main').replaceChildren(head, body);
+  const banner = mergeBanner(s);
+  $('#main').replaceChildren(head, ...(banner ? [banner] : []), body);
   for (const sel of KEEP_SCROLL) { const el = document.querySelector(sel); if (el) el.scrollTop = state.scrolls[sel] ?? 0; }
 }
-const KEEP_SCROLL = ['.graph-scroll', '.cfiles'];
+const KEEP_SCROLL = ['.graph-scroll', '.cfiles', '.changes'];
 
 async function doFetch(): Promise<void> {
   const b = $<HTMLButtonElement>('#btn-fetch');
@@ -178,15 +187,17 @@ async function doFetch(): Promise<void> {
 }
 
 // Ejecuta una acción de escritura sobre el repo actual, muestra el error si falla y refresca.
-async function act(label: string, action: string, body: object | null, busyText?: string): Promise<void> {
-  if (state.busy) return;
+async function act<T extends object = object>(label: string, action: string, body: object | null, busyText?: string): Promise<T | undefined> {
+  if (state.busy) return undefined;
   state.busy = true;
+  let result: T | undefined;
   const b = document.activeElement;
   if (busyText && b instanceof HTMLButtonElement) { b.disabled = true; b.textContent = busyText; }
-  try { await api('/api/' + action, { method: 'POST', body: { path: cur(), ...body } }); }
+  try { result = await api<T>('/api/' + action, { method: 'POST', body: { path: cur(), ...body } }); }
   catch (e) { alert(`${label} falló:\n${errMsg(e)}`); }
   state.busy = false;
   await refreshAll();
+  return result;
 }
 
 // ---------- Cambios ----------
@@ -221,6 +232,7 @@ function section(title: string, files: FileChange[], kind: DiffKind, headBtn?: H
 function commitBox(s: RepoStatus): HTMLElement {
   const n = s.staged.length;
   const key = cur();
+  if (s.merging && state.drafts[key] === undefined && s.mergeMessage) state.drafts[key] = s.mergeMessage;
   const ta = h('textarea', {
     id: 'commit-msg', rows: 3, placeholder: 'Mensaje del commit (Ctrl+Enter para confirmar)',
     oninput: (e: Event) => { state.drafts[key] = (e.target as HTMLTextAreaElement).value; },
@@ -228,8 +240,8 @@ function commitBox(s: RepoStatus): HTMLElement {
   });
   ta.value = state.drafts[key] ?? '';
   return h('div', { class: 'commit' }, ta,
-    h('button', { class: 'primary', disabled: n === 0, onclick: () => void doCommit(), title: n ? 'Commit de los archivos preparados' : 'Prepara archivos con +' },
-      n ? `Commit (${n})` : 'Commit'));
+    h('button', { class: 'primary', disabled: n === 0 && !s.merging, onclick: () => void doCommit(), title: s.merging ? 'Terminar el merge con este commit' : n ? 'Commit de los archivos preparados' : 'Prepara archivos con +' },
+      s.merging ? 'Commit del merge' : n ? `Commit (${n})` : 'Commit'));
 }
 
 async function doCommit(): Promise<void> {
@@ -246,17 +258,130 @@ async function doCommit(): Promise<void> {
   await refreshAll();
 }
 
-function renderChanges(s: RepoStatus): HTMLElement {
+function changesTab(s: RepoStatus): Kid[] {
   const total = s.staged.length + s.unstaged.length + s.untracked.length + s.conflicts.length;
   const files = (list: FileChange[]): string[] => list.flatMap((f) => (f.orig ? [f.file, f.orig] : [f.file]));
   const stageBtn = (list: FileChange[]): HeadBtn => ({ label: 'Preparar todo', title: 'Stage de todos los de esta sección', fn: () => void act('Stage', 'stage', { files: files(list) }) });
-  return h('div', { class: 'changes' },
+  return [
     commitBox(s),
     total === 0 ? h('div', { class: 'clean' }, '✓ Sin cambios pendientes') : null,
     section('Conflictos', s.conflicts, 'unstaged', { label: 'Marcar resueltos', title: 'git add de los archivos en conflicto', fn: () => void act('Stage', 'stage', { files: files(s.conflicts) }) }),
     section('Preparados (staged)', s.staged, 'staged', { label: 'Quitar todo', title: 'Sacar todo de preparados', fn: () => void act('Unstage', 'unstage', { all: true }) }),
     section('Cambios', s.unstaged, 'unstaged', stageBtn(s.unstaged)),
-    section('Sin seguimiento', s.untracked, 'untracked', stageBtn(s.untracked)));
+    section('Sin seguimiento', s.untracked, 'untracked', stageBtn(s.untracked)),
+  ];
+}
+
+function renderPanel(s: RepoStatus): HTMLElement {
+  const total = s.staged.length + s.unstaged.length + s.untracked.length + s.conflicts.length;
+  const tab = (id: AppState['tab'], label: string): HTMLElement =>
+    h('button', { class: 'tab' + (state.tab === id ? ' on' : ''), onclick: () => { state.tab = id; state.scrolls['.changes'] = 0; renderMain(); } }, label);
+  const content = state.tab === 'branches' ? branchesTab(s) : state.tab === 'stash' ? stashTab(s) : changesTab(s);
+  return h('div', { class: 'changes' },
+    h('div', { class: 'tabs' },
+      tab('changes', total ? `Cambios (${total})` : 'Cambios'),
+      tab('branches', `Ramas (${state.branches.filter((b) => b.kind === 'local').length})`),
+      tab('stash', state.stashes.length ? `Stash (${state.stashes.length})` : 'Stash')),
+    content);
+}
+
+// ---------- Merge ----------
+function mergeBanner(s: RepoStatus): HTMLElement | null {
+  if (!s.merging) return null;
+  const n = s.conflicts.length;
+  return h('div', { class: 'banner' },
+    h('span', null, n
+      ? `⚠ Merge en curso: ${n} archivo(s) con conflicto. Resuélvelos en tu editor, márcalos como resueltos (+) y haz commit.`
+      : 'Merge en curso sin conflictos pendientes: haz commit para terminarlo.'),
+    h('button', {
+      onclick: () => { if (confirm('¿Abortar el merge? Se descartan los cambios que trajo.')) void act('Abortar merge', 'merge-abort', null); },
+    }, 'Abortar merge'));
+}
+
+// ---------- Ramas ----------
+async function mergeInto(b: Branch, s: RepoStatus): Promise<void> {
+  if (!confirm(`¿Fusionar "${b.name}" en "${s.branch}"?`)) return;
+  const r = await act<MergeResult>('Merge', 'merge', { name: b.name });
+  if (r?.conflicts) alert('El merge tiene conflictos.\nResuélvelos, márcalos como resueltos y haz commit (o aborta el merge).');
+}
+
+async function deleteBranch(b: Branch): Promise<void> {
+  if (!confirm(`¿Eliminar la rama local "${b.name}"?`)) return;
+  const call = (force: boolean): Promise<unknown> => api('/api/branch-delete', { method: 'POST', body: { path: cur(), name: b.name, force } });
+  try { await call(false); }
+  catch (e) {
+    if (/not fully merged/.test(errMsg(e))) {
+      if (confirm(`"${b.name}" tiene commits que no están en ninguna otra rama.\n¿Eliminarla de todos modos? Esos commits se perderán.`)) {
+        try { await call(true); } catch (e2) { alert('Eliminar falló:\n' + errMsg(e2)); }
+      }
+    } else alert('Eliminar falló:\n' + errMsg(e));
+  }
+  await refreshAll();
+}
+
+function branchRow(b: Branch, s: RepoStatus): HTMLElement {
+  return h('div', { class: 'brow' + (b.current ? ' cur' : ''), title: `${b.name}\n${b.hash} ${b.subject}` },
+    h('div', { class: 'bmain' },
+      h('span', { class: 'bname mono' }, (b.current ? '● ' : '') + b.name),
+      b.ahead ? h('span', { class: 'ind up', title: 'Commits sin subir' }, `↑${b.ahead}`) : null,
+      b.behind ? h('span', { class: 'ind down', title: 'Commits por bajar' }, `↓${b.behind}`) : null,
+      b.gone ? h('span', { class: 'ind err', title: 'Su rama remota ya no existe' }, 'sin remoto') : null),
+    h('div', { class: 'bsub' }, b.subject),
+    b.current ? null : h('div', { class: 'bact' },
+      h('button', { class: 'mini', onclick: () => void act('Cambiar de rama', 'branch-switch', { name: b.name }), title: b.kind === 'remote' ? 'Crea una rama local que siga a esta' : 'git switch' }, 'Cambiar'),
+      h('button', { class: 'mini', onclick: () => void mergeInto(b, s), disabled: s.merging, title: `Fusionar ${b.name} en ${s.branch}` }, 'Fusionar'),
+      b.kind === 'local' ? h('button', { class: 'mini', onclick: () => void deleteBranch(b), title: 'Eliminar rama local' }, '×') : null));
+}
+
+function branchesTab(s: RepoStatus): HTMLElement {
+  const locals = state.branches.filter((b) => b.kind === 'local');
+  const have = new Set(locals.map((b) => b.name));
+  const remotes = state.branches.filter((b) => b.kind === 'remote' && !have.has(b.name.slice(b.name.indexOf('/') + 1)));
+  const create = async (): Promise<void> => {
+    const name = state.newBranch.trim();
+    if (!name) return;
+    if (await act('Crear rama', 'branch-create', { name }) !== undefined) state.newBranch = '';
+    renderMain();
+  };
+  const input = h('input', {
+    type: 'text', placeholder: 'Nueva rama desde ' + (s.branch ?? 'HEAD'), autocomplete: 'off',
+    oninput: (e: Event) => { state.newBranch = (e.target as HTMLInputElement).value; },
+    onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') void create(); },
+  });
+  input.value = state.newBranch;
+  return h('div', { class: 'tabbody' },
+    h('div', { class: 'inline' }, input, h('button', { class: 'primary', onclick: () => void create() }, 'Crear')),
+    h('div', { class: 'sec' }, h('h4', null, h('span', null, 'Locales'), h('span', null, locals.length))),
+    locals.length ? locals.map((b) => branchRow(b, s)) : h('div', { class: 'clean' }, 'Sin ramas todavía'),
+    remotes.length ? [h('div', { class: 'sec' }, h('h4', null, h('span', null, 'Remotas sin rama local'), h('span', null, remotes.length))), remotes.map((b) => branchRow(b, s))] : null);
+}
+
+// ---------- Stash ----------
+function stashTab(s: RepoStatus): HTMLElement {
+  const tracked = s.staged.length + s.unstaged.length;
+  const can = !s.conflicts.length && (tracked > 0 || (state.stashUntracked && s.untracked.length > 0));
+  const input = h('input', {
+    type: 'text', placeholder: 'Mensaje (opcional)', autocomplete: 'off',
+    oninput: (e: Event) => { state.stashMsg = (e.target as HTMLInputElement).value; },
+  });
+  input.value = state.stashMsg;
+  const save = async (): Promise<void> => {
+    if (await act('Guardar en stash', 'stash-push', { message: state.stashMsg, untracked: state.stashUntracked }) !== undefined) state.stashMsg = '';
+    renderMain();
+  };
+  const chk = h('input', { type: 'checkbox', checked: state.stashUntracked, onchange: (e: Event) => { state.stashUntracked = (e.target as HTMLInputElement).checked; renderMain(); } });
+  return h('div', { class: 'tabbody' },
+    h('div', { class: 'inline' }, input, h('button', { class: 'primary', disabled: !can, onclick: () => void save(), title: can ? 'git stash push' : 'No hay cambios para guardar' }, 'Guardar')),
+    h('label', { class: 'chk' }, chk, ' Incluir archivos sin seguimiento'),
+    h('div', { class: 'sec' }, h('h4', null, h('span', null, 'Guardados'), h('span', null, state.stashes.length))),
+    state.stashes.length ? state.stashes.map((x) => h('div', { class: 'brow', title: 'Clic para ver qué contiene' },
+      h('div', { class: 'bmain clickable', onclick: () => void openCommit(x.hash) }, h('span', { class: 'bname' }, x.message)),
+      h('div', { class: 'bsub' }, ago(x.time)),
+      h('div', { class: 'bact' },
+        h('button', { class: 'mini', onclick: () => void act('Aplicar stash', 'stash-apply', { hash: x.hash }), title: 'Aplica los cambios y conserva el stash' }, 'Aplicar'),
+        h('button', { class: 'mini', onclick: () => void act('Pop del stash', 'stash-pop', { hash: x.hash }), title: 'Aplica los cambios y elimina el stash' }, 'Pop'),
+        h('button', { class: 'mini', onclick: () => { if (confirm('¿Eliminar este stash? No se puede deshacer.')) void act('Eliminar stash', 'stash-drop', { hash: x.hash }); }, title: 'Eliminar' }, '×'))))
+      : h('div', { class: 'clean' }, 'No hay nada guardado'));
 }
 
 async function openDiff(file: string, kind: DiffKind): Promise<void> {

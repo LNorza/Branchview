@@ -1,10 +1,11 @@
-// Lectura: status, graph, diff. Escritura (solo acciones explícitas del usuario): fetch, stage/unstage, commit, push, pull (solo fast-forward).
+// Lectura: status, graph, diff, ramas, stash. Escritura (solo acciones explícitas del usuario): fetch, stage/unstage, commit, push, pull (solo fast-forward),
+// ramas (crear/cambiar/borrar), merge y stash.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { layout } from './graph';
-import type { Commit, CommitDetail, CommitFile, DiffKind, DiffResult, GraphData, Ref, RepoStatus, RepoSummary } from '../types';
+import type { Branch, Commit, CommitDetail, CommitFile, DiffKind, DiffResult, GraphData, MergeResult, Ref, RepoStatus, RepoSummary, Stash } from '../types';
 
 const ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' };
 
@@ -75,7 +76,7 @@ export async function status(repo: string): Promise<RepoStatus> {
   const out = await git(repo, ['status', '--porcelain=v2', '--branch', '-z']);
   const s: RepoStatus = {
     branch: null, oid: null, upstream: null, hasUpstream: false, ahead: 0, behind: 0,
-    staged: [], unstaged: [], untracked: [], conflicts: [],
+    staged: [], unstaged: [], untracked: [], conflicts: [], merging: false, mergeMessage: null,
   };
   const add = (xy: string, file: string, orig?: string): void => {
     if (xy[0] !== '.') s.staged.push({ file, status: xy[0]!, orig });
@@ -104,7 +105,25 @@ export async function status(repo: string): Promise<RepoStatus> {
       s.untracked.push({ file: l.slice(2), status: '?' });
     }
   }
+  const mergeHead = await gitPath(repo, 'MERGE_HEAD');
+  if (fs.existsSync(mergeHead)) {
+    s.merging = true;
+    try {
+      s.mergeMessage = fs.readFileSync(await gitPath(repo, 'MERGE_MSG'), 'utf8').split('\n').filter((l) => !l.startsWith('#')).join('\n').trim() || null;
+    } catch { /* sin mensaje */ }
+  }
   return s;
+}
+
+const gitDirs = new Map<string, string>();
+/** Ruta absoluta de un archivo interno de .git (funciona también con worktrees). */
+async function gitPath(repo: string, name: string): Promise<string> {
+  let dir = gitDirs.get(repo);
+  if (!dir) {
+    dir = path.resolve(repo, (await git(repo, ['rev-parse', '--git-dir'])).trim());
+    gitDirs.set(repo, dir);
+  }
+  return path.join(dir, name);
 }
 
 export async function summary(repo: string): Promise<RepoSummary> {
@@ -294,7 +313,9 @@ export async function unstageAll(repo: string): Promise<void> { await git(repo, 
 export async function commit(repo: string, rawMessage: unknown): Promise<string> {
   const message = String(rawMessage ?? '').trim();
   if (!message) throw new Error('El mensaje del commit no puede estar vacío');
-  if (!(await git(repo, ['diff', '--cached', '--name-only'])).trim()) throw new Error('No hay cambios preparados (staged)');
+  const merging = fs.existsSync(await gitPath(repo, 'MERGE_HEAD')); // un merge se puede cerrar aunque no haya diferencias
+  if (!merging && !(await git(repo, ['diff', '--cached', '--name-only'])).trim()) throw new Error('No hay cambios preparados (staged)');
+  if (merging && (await status(repo)).conflicts.length) throw new Error('Aún hay conflictos sin resolver');
   await git(repo, ['commit', '-m', message], { timeout: 120000 });
   return (await git(repo, ['rev-parse', '--short', 'HEAD'])).trim();
 }
@@ -320,4 +341,120 @@ export async function pull(repo: string): Promise<void> {
     if (e instanceof Error && /fast-forward/i.test(e.message)) e.message += '\n\nLas ramas divergieron: resuélvelo con merge/rebase desde la terminal.';
     throw e;
   }
+}
+
+// ---------- Ramas ----------
+const BRANCH_FMT = ['%(refname)', '%(refname:short)', '%(HEAD)', '%(upstream:short)', '%(upstream:track,nobracket)', '%(objectname:short)', '%(contents:subject)', '%(committerdate:unix)'].join('%1f');
+
+export async function branches(repo: string): Promise<Branch[]> {
+  const out = await git(repo, ['for-each-ref', `--format=${BRANCH_FMT}`, '--sort=-committerdate', 'refs/heads', 'refs/remotes']);
+  const list: Branch[] = [];
+  for (const line of out.split('\n')) {
+    if (!line) continue;
+    const [full = '', name = '', head = '', upstream = '', track = '', hash = '', subject = '', at = '0'] = line.split('\x1f');
+    if (full.endsWith('/HEAD')) continue;
+    const kind = full.startsWith('refs/heads/') ? 'local' : 'remote';
+    list.push({
+      name, kind, current: head === '*', upstream: upstream || null,
+      ahead: Number(/ahead (\d+)/.exec(track)?.[1] ?? 0), behind: Number(/behind (\d+)/.exec(track)?.[1] ?? 0),
+      gone: track.includes('gone'), hash, subject, time: Number(at) * 1000,
+    });
+  }
+  return list;
+}
+
+/** Nombre de rama válido para crear (rechaza espacios, '..', '-x', etc.). */
+async function validName(repo: string, raw: unknown): Promise<string> {
+  const name = String(raw ?? '').trim();
+  if (!name) throw new Error('Escribe un nombre de rama');
+  try { return (await git(repo, ['check-ref-format', '--branch', name])).trim(); }
+  catch { throw new Error(`"${name}" no es un nombre de rama válido`); }
+}
+
+/** Comprueba que la rama exista (local o remota) y devuelve su ref completa. */
+async function existingRef(repo: string, raw: unknown, kind: 'local' | 'remote' | 'any'): Promise<{ name: string; kind: 'local' | 'remote' }> {
+  const name = String(raw ?? '');
+  if (!name || name.startsWith('-') || name.includes('\0')) throw new Error('Nombre de rama inválido');
+  const tryRef = async (prefix: string): Promise<boolean> => {
+    try { await git(repo, ['rev-parse', '--verify', '--quiet', prefix + name]); return true; } catch { return false; }
+  };
+  if (kind !== 'remote' && (await tryRef('refs/heads/'))) return { name, kind: 'local' };
+  if (kind !== 'local' && (await tryRef('refs/remotes/'))) return { name, kind: 'remote' };
+  throw new Error(`La rama "${name}" no existe`);
+}
+
+export async function createBranch(repo: string, rawName: unknown): Promise<void> {
+  const name = await validName(repo, rawName);
+  if ((await existingRef(repo, name, 'local').catch(() => null))) throw new Error(`La rama "${name}" ya existe`);
+  await git(repo, ['switch', '-c', name]);
+}
+
+/** Cambia de rama. Una remota crea su rama local de seguimiento. */
+export async function switchBranch(repo: string, rawName: unknown): Promise<void> {
+  const ref = await existingRef(repo, rawName, 'any');
+  if (ref.kind === 'local') await git(repo, ['switch', ref.name]);
+  else {
+    const local = ref.name.slice(ref.name.indexOf('/') + 1);
+    if ((await existingRef(repo, local, 'local').catch(() => null))) await git(repo, ['switch', local]);
+    else await git(repo, ['switch', '--track', ref.name]);
+  }
+}
+
+export async function deleteBranch(repo: string, rawName: unknown, force = false): Promise<void> {
+  const ref = await existingRef(repo, rawName, 'local');
+  if ((await status(repo)).branch === ref.name) throw new Error('No puedes eliminar la rama actual');
+  await git(repo, ['branch', force ? '-D' : '-d', '--', ref.name]);
+}
+
+/** Fusiona `name` en la rama actual. Si hay conflictos deja el merge en curso (no es un error). */
+export async function mergeBranch(repo: string, rawName: unknown): Promise<MergeResult> {
+  const ref = await existingRef(repo, rawName, 'any');
+  if ((await status(repo)).merging) throw new Error('Ya hay un merge en curso: termínalo o abórtalo primero');
+  try {
+    const message = (await git(repo, ['merge', '--no-edit', ref.name], { timeout: 120000 })).trim();
+    return { ok: true, conflicts: false, message };
+  } catch (e) {
+    if ((await status(repo)).merging) return { ok: true, conflicts: true, message: e instanceof Error ? e.message : '' };
+    throw e;
+  }
+}
+
+export async function mergeAbort(repo: string): Promise<void> {
+  if (!(await status(repo)).merging) throw new Error('No hay ningún merge en curso');
+  await git(repo, ['merge', '--abort']);
+}
+
+// ---------- Stash ----------
+export async function stashes(repo: string): Promise<Stash[]> {
+  const out = await git(repo, ['stash', 'list', '--format=%H%x1f%at%x1f%gs']);
+  return out.split('\n').filter(Boolean).map((l) => {
+    const [hash = '', at = '0', ...msg] = l.split('\x1f');
+    return { hash, time: Number(at) * 1000, message: msg.join('\x1f') };
+  });
+}
+
+export async function stashPush(repo: string, rawMessage: unknown, includeUntracked: boolean): Promise<void> {
+  const s = await status(repo);
+  const tracked = s.staged.length + s.unstaged.length;
+  if (s.conflicts.length) throw new Error('Resuelve los conflictos antes de guardar en el stash');
+  if (!tracked && !(includeUntracked && s.untracked.length)) {
+    throw new Error(s.untracked.length ? 'Solo hay archivos sin seguimiento: marca "incluir sin seguimiento"' : 'No hay cambios para guardar');
+  }
+  const message = String(rawMessage ?? '').trim();
+  await git(repo, ['stash', 'push', ...(includeUntracked ? ['-u'] : []), ...(message ? ['-m', message] : [])]);
+}
+
+/** Los stash se identifican por hash (el índice cambia al guardar/borrar). */
+async function stashRef(repo: string, hash: unknown): Promise<string> {
+  const i = (await stashes(repo)).findIndex((x) => x.hash === hash);
+  if (i < 0) throw new Error('Ese stash ya no existe');
+  return `stash@{${i}}`;
+}
+
+export async function stashApply(repo: string, hash: unknown, drop: boolean): Promise<void> {
+  await git(repo, ['stash', drop ? 'pop' : 'apply', await stashRef(repo, hash)]);
+}
+
+export async function stashDrop(repo: string, hash: unknown): Promise<void> {
+  await git(repo, ['stash', 'drop', await stashRef(repo, hash)]);
 }

@@ -30,8 +30,8 @@
   },
   "files": [
     "dist",
-    "!dist/test",
-    "!dist/electron",
+    "!dist/test/**",
+    "!dist/electron/**",
     "!dist/**/*.map",
     "public",
     "!public/app.ts",

@@ -22,6 +22,7 @@
       <label class="chk inl" title="Detecta cambios hechos fuera del panel y actualiza solo"><input id="auto-refresh" type="checkbox" checked> Auto</label>
     </div>
     <ul id="repo-list"></ul>
+    <div id="update-note" hidden></div>
   </aside>
   <main id="main">
     <div class="empty">Agrega un repo con <b>＋</b> para empezar.</div>
@@ -59,6 +60,7 @@
         <tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd></td><td>Commit (en la caja de mensaje)</td></tr>
         <tr><td><kbd>?</kbd></td><td>Esta ayuda</td></tr>
       </table>
+      <label class="chk pref" title="Consulta en GitHub si hay una release más nueva (como mucho cada 6 h). No envía nada tuyo."><input id="set-updates" type="checkbox"> Avisarme cuando haya una versión nueva</label>
       <div class="row end"><button value="cancel">Cerrar</button></div>
     </form>
   </dialog>

@@ -3,8 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as config from './lib/config';
 import * as G from './lib/git';
+import { checkForUpdate, repoFromUrl } from './lib/update';
+import type { UpdateResult } from './lib/update';
 import type { AddressInfo } from 'node:net';
-import type { DiffKind, RepoEntry, ScanResult } from './types';
+import type { DiffKind, Settings, UpdateInfo, RepoEntry, ScanResult } from './types';
 
 const cfg = config.load();
 const HOST = '127.0.0.1'; // solo local: nadie más en tu red puede entrar
@@ -54,7 +56,20 @@ function requireRepo(p: unknown): string {
   return abs;
 }
 
-const persist = (): void => config.save({ port: cfg.port, repos: cfg.repos });
+const persist = (): void => config.save({ port: cfg.port, repos: cfg.repos, checkUpdates: cfg.checkUpdates });
+
+// Versión y repositorio salen de package.json (dist/server.js -> raíz del proyecto, también dentro del asar de Electron).
+const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')) as { version: string; repository?: { url?: string } };
+const updateRepo = repoFromUrl(pkg.repository?.url ?? '');
+const UPDATE_TTL = 6 * 60 * 60 * 1000; // a GitHub se le pregunta como mucho cada 6 h (límite de 60 consultas/h sin token)
+let updateCache: { at: number; result: UpdateResult } | null = null;
+const updatesEnabled = (): boolean => cfg.checkUpdates && !process.env.BRANCHVIEW_NO_UPDATE_CHECK && !!updateRepo;
+
+async function updateInfo(): Promise<UpdateInfo> {
+  if (!updatesEnabled()) return { enabled: false, available: false, current: pkg.version };
+  if (!updateCache || Date.now() - updateCache.at > UPDATE_TTL) updateCache = { at: Date.now(), result: await checkForUpdate(pkg.version, updateRepo!) };
+  return { enabled: true, ...updateCache.result };
+}
 
 type Action = (repo: string, body: Body) => Promise<object | void>;
 /** Acciones de ramas, merge y stash: POST con { path, ... }. */
@@ -118,6 +133,15 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   if (m === 'GET' && p === '/api/commit-detail') return send(res, 200, await G.commitDetail(requireRepo(q('path')), q('hash')));
   if (m === 'GET' && p === '/api/commit-diff') {
     return send(res, 200, await G.commitFileDiff(requireRepo(q('path')), q('hash'), String(q('file') ?? ''), q('orig') ?? undefined));
+  }
+  if (m === 'GET' && p === '/api/update') return send(res, 200, await updateInfo());
+  if (m === 'GET' && p === '/api/settings') return send(res, 200, { checkUpdates: cfg.checkUpdates } satisfies Settings);
+  if (m === 'POST' && p === '/api/settings') {
+    const body = await readBody(req);
+    if (typeof body.checkUpdates !== 'boolean') throw new HttpError(400, 'Ajuste inválido');
+    cfg.checkUpdates = body.checkUpdates;
+    persist();
+    return send(res, 200, { checkUpdates: cfg.checkUpdates } satisfies Settings);
   }
   if (m === 'GET' && p === '/api/branches') return send(res, 200, { branches: await G.branches(requireRepo(q('path'))) });
   if (m === 'GET' && p === '/api/search') return send(res, 200, { hits: await G.searchCommits(requireRepo(q('path')), q('q')) });

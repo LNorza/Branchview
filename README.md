@@ -62,7 +62,8 @@ Opciones: `-p, --port <n>`, `-o, --open`, `-v, --version`, `-h, --help`.
 11. **Tablero** (▦ o `b`): todos tus repos en una tabla con rama, cambios, `↑` y `↓`, y botones **Fetch / Pull / Push** por fila; **Fetch todos** y filtro «solo con pendientes».
 12. **Refresco automático:** cada 5 s revisa tus repos y recarga el abierto solo si algo cambió (también lo que edites fuera del panel). Se puede apagar con **Auto**; no actúa si la pestaña está oculta ni mientras operas. El cuadro de arriba del listado filtra repos por nombre o rama.
 13. **Atajos:** pulsa `?` para verlos (`/` buscar, `r` releer, `f` fetch, `b` tablero, `[` `]` cambiar de repo, `1` `2` `3` pestañas, `Esc` volver).
-14. El botón **⟳** relee el estado al instante. También se actualiza al volver a la ventana.
+14. **Versión nueva:** al abrir (y cada 6 h) la app mira en GitHub si hay una release más reciente; si la hay, aparece un aviso en la barra lateral con **Descargar** (abre la página en tu navegador) y **Ahora no**. No descarga ni instala nada: actualizas instalando el nuevo paquete encima (en `.deb`: `sudo apt install ./Branchview-X.Y.Z-linux-amd64.deb`). Solo se envía la consulta pública de la última release, sin datos tuyos. Se desactiva en `?` → *Avisarme cuando haya una versión nueva* o con `BRANCHVIEW_NO_UPDATE_CHECK=1`.
+15. El botón **⟳** relee el estado al instante. También se actualiza al volver a la ventana.
 
 Quitar un repo de la lista (`×`) **no borra nada** en disco.
 

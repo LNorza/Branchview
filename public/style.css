@@ -149,3 +149,11 @@ table.keys { border-collapse: collapse; }
 table.keys td { padding: 4px 8px; }
 table.keys td:first-child { white-space: nowrap; }
 kbd { background: var(--bg3); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 6px; font: 12px ui-monospace, monospace; }
+
+#update-note { margin: 8px; padding: 8px 10px; border: 1px solid var(--accent); border-radius: 8px; background: var(--pull-bg); font-size: 12px; }
+#update-note[hidden] { display: none; }
+#update-note .un-t { font-weight: 600; }
+#update-note .un-s { color: var(--dim); margin-bottom: 6px; }
+#update-note .un-a { display: flex; gap: 6px; align-items: center; }
+a.btnlink { background: var(--accent); color: var(--bg); border-radius: 6px; padding: 2px 10px; text-decoration: none; font-size: 12px; font-weight: 600; }
+.chk.pref { padding: 4px 0; color: var(--fg); font-size: 13px; }

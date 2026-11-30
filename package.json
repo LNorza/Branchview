@@ -93,5 +93,9 @@
       "category": "public.app-category.developer-tools"
     },
     "artifactName": "Branchview-${version}-${os}-${arch}.${ext}"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LNorza/Branchview.git"
   }
 }

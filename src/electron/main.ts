@@ -1,5 +1,5 @@
 // App de escritorio: arranca el mismo servidor local dentro del proceso y lo muestra en una ventana.
-import { app, BrowserWindow, dialog, Menu, nativeTheme, session } from 'electron';
+import { app, BrowserWindow, dialog, Menu, nativeTheme, session, shell } from 'electron';
 import type { MenuItemConstructorOptions } from 'electron';
 import { execFile } from 'node:child_process';
 import path from 'node:path';
@@ -46,7 +46,11 @@ function createWindow(url: string): void {
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   // Solo se muestra nuestra propia interfaz: sin ventanas nuevas ni navegación a otros sitios.
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // Único enlace externo permitido: la página de descargas en github.com, que se abre en el navegador del sistema.
+  win.webContents.setWindowOpenHandler(({ url: target }) => {
+    if (target.startsWith('https://github.com/')) void shell.openExternal(target);
+    return { action: 'deny' };
+  });
   win.webContents.on('will-navigate', (e, target) => { if (new URL(target).origin !== origin) e.preventDefault(); });
   win.on('closed', () => { win = null; });
   void win.loadURL(url);

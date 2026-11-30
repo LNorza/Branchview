@@ -94,3 +94,6 @@ export interface Stash { hash: string; message: string; time: number }
 export interface MergeResult { ok: true; conflicts: boolean; message: string }
 
 export interface SearchHit { hash: string; author: string; time: number; subject: string; refs: Ref[] }
+
+export interface UpdateInfo { enabled: boolean; available: boolean; current: string; latest?: string; url?: string }
+export interface Settings { checkUpdates: boolean }

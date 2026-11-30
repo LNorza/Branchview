@@ -1,4 +1,4 @@
-import type { Branch, CommitDetail, CommitFile, DiffKind, DiffResult, FileChange, GraphData, RepoEntry, RepoStatus, ScanResult, MergeResult, SearchHit, Stash } from '../src/types';
+import type { Branch, CommitDetail, CommitFile, DiffKind, DiffResult, FileChange, GraphData, RepoEntry, RepoStatus, ScanResult, MergeResult, SearchHit, Settings, Stash, UpdateInfo } from '../src/types';
 
 interface PatchState extends Partial<DiffResult> { loading?: boolean; error?: string }
 interface DiffState extends PatchState { file: string; kind: DiffKind }
@@ -709,6 +709,34 @@ autoBox.onchange = () => { state.auto = autoBox.checked; try { localStorage.setI
 $('#repo-filter').addEventListener('input', (e) => { state.repoFilter = (e.target as HTMLInputElement).value; renderSidebar(); });
 $('#btn-board').onclick = () => toggleBoard();
 $('#btn-help').onclick = () => helpDlg.showModal();
+
+// ---------- Aviso de versión nueva ----------
+async function checkUpdate(): Promise<void> {
+  const box = $('#update-note');
+  try {
+    const u = await api<UpdateInfo>('/api/update');
+    const latest = u.latest;
+    let dismissed = '';
+    try { dismissed = localStorage.getItem('bv.dismissed') ?? ''; } catch { /* sin localStorage */ }
+    if (!u.available || !latest || !u.url || latest === dismissed) { box.hidden = true; return; }
+    box.replaceChildren(
+      h('div', { class: 'un-t' }, `Versión nueva: ${latest}`),
+      h('div', { class: 'un-s' }, `Tienes la ${u.current}`),
+      h('div', { class: 'un-a' },
+        h('a', { class: 'btnlink', href: u.url, target: '_blank', rel: 'noopener noreferrer' }, 'Descargar'),
+        h('button', { class: 'mini', onclick: () => { try { localStorage.setItem('bv.dismissed', latest); } catch { /* sin localStorage */ } box.hidden = true; } }, 'Ahora no')));
+    box.hidden = false;
+  } catch { box.hidden = true; /* sin conexión: sin aviso */ }
+}
+
+const updatesBox = $<HTMLInputElement>('#set-updates');
+api<Settings>('/api/settings').then((s) => { updatesBox.checked = s.checkUpdates; }, () => { /* se queda como está */ });
+updatesBox.onchange = async () => {
+  try { await api<Settings>('/api/settings', { method: 'POST', body: { checkUpdates: updatesBox.checked } }); } catch (e) { alert(errMsg(e)); }
+  await checkUpdate();
+};
+void checkUpdate();
+setInterval(() => void checkUpdate(), 6 * 60 * 60 * 1000);
 
 // ---------- Atajos de teclado ----------
 function moveRepo(delta: number): void {

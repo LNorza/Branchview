@@ -8,7 +8,7 @@
     "start": "npm run build && node dist/server.js",
     "dev": "npm run build && node --watch dist/server.js",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit",
-    "test": "tsc -p tsconfig.json && node --test dist/test/",
+    "test": "tsc -p tsconfig.json && node scripts/run-tests.js",
     "prepare": "npm run build",
     "app": "npm run build && node scripts/run-electron.js",
     "dist": "npm run build && electron-builder",

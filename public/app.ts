@@ -1,18 +1,22 @@
-import type { DiffKind, DiffResult, FileChange, GraphData, RepoEntry, RepoStatus, ScanResult } from '../src/types';
+import type { CommitDetail, CommitFile, DiffKind, DiffResult, FileChange, GraphData, RepoEntry, RepoStatus, ScanResult } from '../src/types';
 
-interface DiffState extends Partial<DiffResult> { file: string; kind: DiffKind; loading?: boolean; error?: string }
+interface PatchState extends Partial<DiffResult> { loading?: boolean; error?: string }
+interface DiffState extends PatchState { file: string; kind: DiffKind }
+interface CommitView { hash: string; detail?: CommitDetail; error?: string; file?: CommitFile; patch: PatchState | null }
 interface AppState {
   repos: RepoEntry[];
   current: string | null;
   status: RepoStatus | null;
   graph: GraphData | null;
   limit: number;
-  view: 'graph' | 'diff';
+  view: 'graph' | 'diff' | 'commit';
   diff: DiffState | null;
+  commit: CommitView | null;
+  scrolls: Record<string, number>;
   drafts: Record<string, string>;
   busy: boolean;
 }
-const state: AppState = { repos: [], current: null, status: null, graph: null, limit: 300, view: 'graph', diff: null, drafts: {}, busy: false };
+const state: AppState = { repos: [], current: null, status: null, graph: null, limit: 300, view: 'graph', diff: null, commit: null, scrolls: {}, drafts: {}, busy: false };
 
 function $<T extends HTMLElement = HTMLElement>(sel: string): T {
   const el = document.querySelector<T>(sel);
@@ -109,7 +113,7 @@ async function removeRepo(r: RepoEntry): Promise<void> {
 
 // ---------- Repo ----------
 async function selectRepo(p: string): Promise<void> {
-  state.current = p; state.limit = 300; state.view = 'graph'; state.diff = null;
+  state.current = p; state.limit = 300; state.view = 'graph'; state.diff = null; state.commit = null; state.scrolls = {};
   try { localStorage.setItem('bv.last', p); } catch { /* sin localStorage */ }
   renderSidebar();
   await loadRepo();
@@ -155,10 +159,15 @@ function renderMain(): void {
     h('button', { onclick: () => void act('Push', 'push', null, 'Push…'), disabled: s.hasUpstream && !s.ahead, title: s.hasUpstream ? 'git push' : 'Publica la rama y configura su upstream' }, s.ahead ? `Push ↑${s.ahead}` : 'Push'),
     h('button', { onclick: () => void refreshAll(), title: 'Releer estado local' }, '⟳'));
 
-  const center = state.view === 'diff' && state.diff ? renderDiff(state.diff) : renderGraph(g);
+  const center = state.view === 'commit' && state.commit ? renderCommit(state.commit)
+    : state.view === 'diff' && state.diff ? renderDiff(state.diff) : renderGraph(g);
   const body = h('div', { class: 'body' }, center, renderChanges(s));
+  // Conserva la posición de scroll de las listas al volver a pintar (refrescos, cambio de vista).
+  for (const sel of KEEP_SCROLL) { const old = document.querySelector(sel); if (old) state.scrolls[sel] = old.scrollTop; }
   $('#main').replaceChildren(head, body);
+  for (const sel of KEEP_SCROLL) { const el = document.querySelector(sel); if (el) el.scrollTop = state.scrolls[sel] ?? 0; }
 }
+const KEEP_SCROLL = ['.graph-scroll', '.cfiles'];
 
 async function doFetch(): Promise<void> {
   const b = $<HTMLButtonElement>('#btn-fetch');
@@ -260,17 +269,84 @@ async function openDiff(file: string, kind: DiffKind): Promise<void> {
   if (state.view === 'diff') renderMain();
 }
 
-function renderDiff(d: DiffState): HTMLElement {
-  const lines = d.loading ? ['Cargando…'] : d.error ? ['⚠ ' + d.error] : (d.diff || '(sin diferencias que mostrar)').split('\n');
+function diffBody(p: PatchState, extra = ''): HTMLElement {
+  const lines = p.loading ? ['Cargando…'] : p.error ? ['⚠ ' + p.error] : (p.diff || '(sin diferencias que mostrar)').split('\n');
   const cls = (l: string): string => l.startsWith('+++') || l.startsWith('---') || l.startsWith('diff ') || l.startsWith('index ') ? 'meta'
     : l.startsWith('@@') ? 'hunk' : l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : '';
+  return h('div', { class: ('diff mono ' + extra).trim() }, lines.map((l) => h('div', { class: cls(l) }, l || ' ')));
+}
+
+function renderDiff(d: DiffState): HTMLElement {
   return h('div', { class: 'graph-wrap' },
     h('div', { class: 'diff-head' },
       h('button', { onclick: () => { state.view = 'graph'; state.diff = null; renderMain(); } }, '← Grafo'),
       h('strong', { class: 'mono' }, d.file),
       h('span', { class: 'pill' }, d.kind === 'staged' ? 'preparado' : d.kind === 'untracked' ? 'nuevo' : 'cambios'),
       d.truncated ? h('span', { class: 'pill up' }, 'recortado') : null),
-    h('div', { class: 'diff mono' }, lines.map((l) => h('div', { class: cls(l) }, l || ' '))));
+    diffBody(d));
+}
+
+// ---------- Detalle de commit ----------
+function backToGraph(): void { state.view = 'graph'; state.diff = null; state.commit = null; renderMain(); }
+
+async function openCommit(hash: string): Promise<void> {
+  const c: CommitView = { hash, patch: null };
+  state.commit = c; state.view = 'commit'; state.scrolls['.cfiles'] = 0;
+  renderMain();
+  try { c.detail = await api<CommitDetail>('/api/commit-detail?' + qs({ path: cur(), hash })); }
+  catch (e) { c.error = errMsg(e); }
+  if (state.commit !== c) return;
+  renderMain();
+  const first = c.detail?.files[0];
+  if (first) void openCommitFile(c, first);
+}
+
+async function openCommitFile(c: CommitView, f: CommitFile): Promise<void> {
+  c.file = f; c.patch = { loading: true };
+  if (state.commit === c) renderMain();
+  try {
+    const q: Record<string, string> = { path: cur(), hash: c.hash, file: f.file };
+    if (f.orig) q.orig = f.orig;
+    c.patch = await api<DiffResult>('/api/commit-diff?' + qs(q));
+  } catch (e) { c.patch = { error: errMsg(e) }; }
+  if (state.commit === c && c.file === f) renderMain();
+}
+
+function renderCommit(c: CommitView): HTMLElement {
+  const d = c.detail;
+  const back = h('button', { onclick: backToGraph, title: 'Volver al grafo (Esc)' }, '← Grafo');
+  if (!d) {
+    return h('div', { class: 'graph-wrap' },
+      h('div', { class: 'diff-head' }, back, h('strong', { class: 'mono' }, c.hash.slice(0, 7))),
+      h('div', { class: 'clean' }, c.error ? '⚠ ' + c.error : 'Cargando…'));
+  }
+  const nl = d.message.indexOf('\n');
+  const subject = nl >= 0 ? d.message.slice(0, nl) : d.message;
+  const body = nl >= 0 ? d.message.slice(nl + 1).trim() : '';
+  const info = h('div', { class: 'cinfo' },
+    h('div', { class: 'csub' }, subject || '(sin mensaje)'),
+    body ? h('div', { class: 'cbody' }, body) : null,
+    h('div', { class: 'cmeta' },
+      h('span', null, d.author, d.email ? ` <${d.email}>` : ''),
+      h('span', null, ago(d.time)),
+      h('span', { class: 'mono', title: d.hash }, d.hash.slice(0, 7)),
+      d.parents.length ? h('span', null, d.parents.length > 1 ? 'padres ' : 'padre ', h('span', { class: 'mono' }, d.parents.map((p) => p.slice(0, 7)).join(' + '))) : h('span', null, 'commit inicial')));
+  const files = h('div', { class: 'cfiles' },
+    h('div', { class: 'sec' }, h('h4', null, h('span', null, d.parents.length > 1 ? 'Archivos (frente al primer padre)' : 'Archivos modificados'), h('span', null, d.files.length + (d.filesTruncated ? '+' : '')))),
+    d.files.length === 0 ? h('div', { class: 'clean' }, 'Sin cambios en archivos') : null,
+    d.files.map((f) => {
+      const i = f.file.lastIndexOf('/');
+      return h('div', { class: 'file' + (c.file === f ? ' sel' : ''), title: `${f.file} — ${STATUS_LABEL[f.status] || f.status}`, onclick: () => void openCommitFile(c, f) },
+        h('span', { class: 'st ' + f.status }, f.status),
+        h('span', { class: 'fn' }, h('span', { class: 'dir' }, i >= 0 ? f.file.slice(0, i + 1) : ''), i >= 0 ? f.file.slice(i + 1) : f.file,
+          f.orig ? h('span', { class: 'dir' }, ` ← ${f.orig}`) : null));
+    }));
+  return h('div', { class: 'graph-wrap' },
+    h('div', { class: 'diff-head' }, back, h('strong', { class: 'mono' }, d.hash.slice(0, 7)),
+      d.parents.length > 1 ? h('span', { class: 'pill' }, 'merge') : null,
+      c.patch?.truncated ? h('span', { class: 'pill up' }, 'diff recortado') : null),
+    info, files,
+    c.patch ? diffBody(c.patch) : h('div', { class: 'clean' }, d.files.length ? 'Selecciona un archivo para ver su diff' : ''));
 }
 
 // ---------- Grafo ----------
@@ -318,7 +394,7 @@ function renderGraph(g: GraphData): HTMLElement {
     if (r.parents.length > 1) nodeLayer.append(svg('circle', { cx, cy: ym, r: 1.8, fill: 'var(--bg)' }));
   });
 
-  const rows = h('div', { class: 'rows' }, g.rows.map((r) => h('div', { class: 'crow ' + r.state, title: r.hash },
+  const rows = h('div', { class: 'rows' }, g.rows.map((r) => h('div', { class: 'crow ' + r.state, title: r.hash, onclick: () => void openCommit(r.hash) },
     r.refs.map((f) => h('span', { class: 'badge ' + (f.type === 'branch' ? (f.current ? 'cur' : 'branch') : f.type === 'head' ? 'cur' : f.type) }, f.type === 'tag' ? '🏷 ' + f.name : f.name)),
     h('span', { class: 'subj' }, r.subject),
     h('span', { class: 'meta' }, h('span', null, r.author), h('span', null, ago(r.time)), h('span', { class: 'mono' }, r.hash.slice(0, 7))))));
@@ -373,6 +449,10 @@ $('#add-selected').onclick = async () => {
 };
 
 $('#add-path').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#add-scan').click(); } });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || dlg.open || state.view === 'graph') return;
+  if (state.view === 'commit') backToGraph(); else { state.view = 'graph'; state.diff = null; renderMain(); }
+});
 window.addEventListener('focus', () => { if (state.repos.length) refreshAll().catch(() => {}); });
 
 loadRepos().catch((e: unknown) => $('#main').replaceChildren(h('div', { class: 'empty' }, '⚠ ' + errMsg(e))));

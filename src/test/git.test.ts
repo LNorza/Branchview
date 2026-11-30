@@ -103,3 +103,37 @@ test('push sin remoto da error claro', async () => {
   const d = newRepo(); write(d, 'f', '1'); await G.stage(d, ['f']); await G.commit(d, 'c');
   await assert.rejects(G.push(d), /no tiene remoto/);
 });
+
+test('detalle de commit: archivos tocados, raíz, renombrado, merge y diff', async () => {
+  const d = newRepo();
+  write(d, 'a.txt', 'contenido largo para detectar renombrado\nlinea2\nlinea3\n'); write(d, 'viejo.txt', 'x');
+  await G.stageAll(d); const h1 = await G.commit(d, 'raíz');
+  const root = await G.commitDetail(d, h1);
+  assert.deepStrictEqual(root.files.map((f) => [f.file, f.status]).sort(), [['a.txt', 'A'], ['viejo.txt', 'A']]);
+  assert.strictEqual(root.message, 'raíz'); assert.strictEqual(root.parents.length, 0);
+
+  run(d, 'mv', 'a.txt', 'b.txt'); write(d, 'viejo.txt', 'y'); write(d, 'nuevo.txt', 'n');
+  await G.stageAll(d); const h2 = await G.commit(d, 'feat: cambios\n\ncuerpo largo');
+  const det = await G.commitDetail(d, h2);
+  const byFile = Object.fromEntries(det.files.map((f) => [f.file, f]));
+  assert.strictEqual(byFile['b.txt']?.status, 'R'); assert.strictEqual(byFile['b.txt']?.orig, 'a.txt');
+  assert.strictEqual(byFile['viejo.txt']?.status, 'M'); assert.strictEqual(byFile['nuevo.txt']?.status, 'A');
+  assert.strictEqual(det.message, 'feat: cambios\n\ncuerpo largo');
+
+  const df = await G.commitFileDiff(d, h2, 'viejo.txt');
+  assert.match(df.diff, /^-x$/m); assert.match(df.diff, /^\+y$/m);
+  const dr = await G.commitFileDiff(d, h2, 'b.txt', 'a.txt');
+  assert.match(dr.diff, /rename from a\.txt/);
+
+  // merge: se compara contra el primer padre
+  run(d, 'checkout', '-q', '-b', 'rama'); write(d, 'r.txt', 'r'); run(d, 'add', 'r.txt'); run(d, 'commit', '-qm', 'en rama');
+  run(d, 'checkout', '-q', 'main'); write(d, 'm.txt', 'm'); run(d, 'add', 'm.txt'); run(d, 'commit', '-qm', 'en main');
+  run(d, 'merge', '-q', '--no-ff', '-m', 'merge', 'rama');
+  const mg = await G.commitDetail(d, run(d, 'rev-parse', 'HEAD'));
+  assert.strictEqual(mg.parents.length, 2);
+  assert.deepStrictEqual(mg.files.map((f) => f.file), ['r.txt']);
+
+  await assert.rejects(G.commitDetail(d, '--help'), /Hash inválido/);
+  await assert.rejects(G.commitDetail(d, 'deadbeef'), /no encontrado/);
+  await assert.rejects(G.commitFileDiff(d, h2, '../x'), /fuera del repo/);
+});

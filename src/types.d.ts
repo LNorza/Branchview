@@ -54,3 +54,16 @@ export type DiffKind = 'staged' | 'unstaged' | 'untracked';
 export interface DiffResult { diff: string; truncated: boolean }
 
 export interface ScanResult { path: string; name: string; added: boolean }
+
+export interface CommitFile { file: string; status: string; orig?: string }
+export interface CommitDetail {
+  hash: string;
+  parents: string[];
+  author: string;
+  email: string;
+  time: number;
+  message: string;
+  /** Archivos frente al primer padre (en merges, lo que trae la rama fusionada). */
+  files: CommitFile[];
+  filesTruncated: boolean;
+}

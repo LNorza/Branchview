@@ -101,6 +101,10 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     const kind: DiffKind = k === 'staged' || k === 'untracked' ? k : 'unstaged';
     return send(res, 200, await G.diff(requireRepo(q('path')), String(q('file') ?? ''), kind));
   }
+  if (m === 'GET' && p === '/api/commit-detail') return send(res, 200, await G.commitDetail(requireRepo(q('path')), q('hash')));
+  if (m === 'GET' && p === '/api/commit-diff') {
+    return send(res, 200, await G.commitFileDiff(requireRepo(q('path')), q('hash'), String(q('file') ?? ''), q('orig') ?? undefined));
+  }
   if (m === 'POST' && p === '/api/fetch') {
     const body = await readBody(req);
     await G.fetchAll(requireRepo(body.path));

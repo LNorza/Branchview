@@ -43,7 +43,8 @@ npm start
 3. Pulsa **Fetch** para actualizar lo que se sabe del remoto (`git fetch --all --prune`) y que los indicadores `↑`/`↓` sean reales. No toca tu código local.
 4. **Preparar y commitear:** pasa el cursor sobre un archivo y pulsa **+** (stage) o **−** (unstage); cada sección tiene un botón para hacerlo con todos. Escribe el mensaje y pulsa **Commit** (o `Ctrl+Enter`). Solo se commitea lo preparado.
 5. **Push / Pull:** *Push* sube la rama (si no tiene upstream, la publica con `git push -u origin HEAD`). *Pull* usa `git pull --ff-only`: solo avanza si no hay divergencia; si las ramas divergieron te avisa y lo resuelves desde la terminal (merge/rebase llegan en la Fase 3).
-6. El botón **⟳** relee el estado local. También se actualiza al volver a la ventana.
+6. **Detalle de commit:** haz clic en un commit del grafo para ver su mensaje completo, autor, fecha, padres y los archivos que tocó; al elegir un archivo ves su diff dentro de ese commit. Vuelves con **← Grafo** o `Esc`. En merges se compara contra el primer padre.
+7. El botón **⟳** relee el estado local. También se actualiza al volver a la ventana.
 
 Quitar un repo de la lista (`×`) **no borra nada** en disco.
 
@@ -85,7 +86,7 @@ Tras editar código hay que volver a compilar (`npm start` ya lo hace) y reinici
 
 - [x] **Fase 1:** visualización (repos, cambios pendientes, grafo, fetch)
 - [x] **Fase 2:** acciones básicas (stage/unstage, commit, push, pull)
-- [ ] **Fase 3:** ramas, merge, stash y detalle de commit
+- [ ] **Fase 3:** ramas, merge, stash y ~~detalle de commit~~ *(el detalle de commit ya está hecho)*
 - [ ] **Fase 4:** refresco automático, tablero multi-repo, búsqueda, atajos y empaquetado
 
 ## Licencia

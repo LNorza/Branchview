@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { layout } from './graph';
-import type { Commit, DiffKind, DiffResult, GraphData, Ref, RepoStatus, RepoSummary } from '../types';
+import type { Commit, CommitDetail, CommitFile, DiffKind, DiffResult, GraphData, Ref, RepoStatus, RepoSummary } from '../types';
 
 const ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' };
 
@@ -203,6 +203,70 @@ export async function diff(repo: string, file: string, kind: DiffKind): Promise<
 
 export async function fetchAll(repo: string): Promise<void> {
   await git(repo, ['fetch', '--all', '--prune'], { timeout: 90000 });
+}
+
+// ---------- Detalle de commit (solo lectura) ----------
+const HASH_RE = /^[0-9a-f]{4,64}$/i;
+const MAX_COMMIT_FILES = 2000;
+
+/** Resuelve un hash (posiblemente abreviado) a commit completo y sus padres. */
+async function resolveCommit(repo: string, hash: unknown): Promise<{ hash: string; parents: string[] }> {
+  if (typeof hash !== 'string' || !HASH_RE.test(hash)) throw new Error('Hash inválido');
+  let out: string;
+  try {
+    out = (await git(repo, ['rev-list', '--parents', '-n', '1', hash + '^{commit}', '--'])).trim();
+  } catch { throw new Error('Commit no encontrado'); }
+  const [full, ...parents] = out.split(' ');
+  if (!full) throw new Error('Commit no encontrado');
+  return { hash: full, parents };
+}
+
+/** Compara contra el primer padre (también en merges); un commit raíz, contra el árbol vacío. */
+const against = (c: { hash: string; parents: string[] }): string[] => (c.parents[0] ? [c.parents[0], c.hash] : ['--root', c.hash]);
+
+function parseNameStatus(out: string): CommitFile[] {
+  const t = out.split('\0');
+  const files: CommitFile[] = [];
+  for (let i = 0; i < t.length;) {
+    const st = t[i++];
+    if (!st) continue;
+    if (st[0] === 'R' || st[0] === 'C') {
+      const orig = t[i++];
+      files.push({ file: t[i++] ?? '', status: st[0], orig });
+    } else files.push({ file: t[i++] ?? '', status: st[0]! });
+  }
+  return files;
+}
+
+export async function commitDetail(repo: string, rawHash: unknown): Promise<CommitDetail> {
+  const c = await resolveCommit(repo, rawHash);
+  const meta = await git(repo, ['show', '-s', '--format=%an%x1f%ae%x1f%at%x1f%B', c.hash]);
+  const [author = '', email = '', at = '0', ...rest] = meta.split('\x1f');
+  const out = await git(repo, ['diff-tree', '-r', '-M', '--name-status', '-z', '--no-commit-id', ...against(c)]);
+  const all = parseNameStatus(out);
+  return {
+    hash: c.hash,
+    parents: c.parents,
+    author,
+    email,
+    time: Number(at) * 1000,
+    message: rest.join('\x1f').trim(),
+    files: all.slice(0, MAX_COMMIT_FILES),
+    filesTruncated: all.length > MAX_COMMIT_FILES,
+  };
+}
+
+/** Diff de un archivo dentro de un commit (`orig` = nombre anterior si fue renombrado). */
+export async function commitFileDiff(repo: string, rawHash: unknown, file: string, orig?: string): Promise<DiffResult> {
+  const c = await resolveCommit(repo, rawHash);
+  const paths = [file, ...(orig ? [orig] : [])];
+  for (const f of paths) {
+    if (!f || f.includes('\0') || !path.resolve(repo, f).startsWith(repo + path.sep)) throw new Error('Ruta fuera del repo');
+  }
+  let out = await git(repo, ['--literal-pathspecs', 'diff-tree', '-p', '-M', '--no-color', '--no-commit-id', '-r', ...against(c), '--', ...paths]);
+  let truncated = false;
+  if (out.length > MAX_DIFF) { out = out.slice(0, MAX_DIFF); truncated = true; }
+  return { diff: out, truncated };
 }
 
 /** Valida que cada ruta sea un string no vacío dentro del repo. */

@@ -43,7 +43,7 @@ export async function resolveRepo(p: unknown): Promise<string> {
   const abs = path.resolve(expand(String(p ?? '').trim()));
   if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) throw new Error('La carpeta no existe');
   try {
-    return (await git(abs, ['rev-parse', '--show-toplevel'])).trim();
+    return path.resolve((await git(abs, ['rev-parse', '--show-toplevel'])).trim()); // normaliza separadores (Windows)
   } catch {
     throw new Error('La carpeta no es un repositorio git');
   }

@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 // Identidad de git para los commits de prueba (antes de cargar lib/git, que copia el entorno).
 Object.assign(process.env, {
   GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t',
-  GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null',
+  GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull,
 });
 // require (no import estático) para que el entorno quede fijado antes de cargar el módulo.
 // eslint-disable-next-line @typescript-eslint/no-require-imports

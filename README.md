@@ -91,7 +91,7 @@ La app envuelve el mismo servidor local en una ventana propia (`src/electron/mai
 | `npm run dist:dir` | Genera la app sin instalador en `release/` (para probar) |
 | `npm run dist` | Genera los instaladores del sistema donde lo ejecutes |
 
-Cada sistema se compila en su propio sistema (un `.dmg` solo se genera en macOS); para eso `.github/workflows/release.yml` construye los tres al subir una etiqueta `v*` y adjunta los instaladores a una release en borrador. En Linux la app se lanza con `--no-sandbox` (el AppImage y el `.deb` lo incluyen): solo carga su propia interfaz local. El icono se regenera desde `build/icon.png`.
+Cada sistema se compila en su propio sistema (un `.dmg` solo se genera en macOS); para eso `.github/workflows/release.yml` construye los tres al subir una etiqueta `v*` y adjunta los instaladores a una release en borrador. En Linux la app se lanza con `--no-sandbox` (el AppImage y el `.deb` lo incluyen): solo carga su propia interfaz local. El icono es `build/icon.svg` (variante A; las alternativas B y C están en `build/variants/`); `node scripts/make-icons.js <a|b|c>` lo renderiza a `build/icon.png`.
 
 ## Desarrollo
 

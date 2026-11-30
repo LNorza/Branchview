@@ -20,6 +20,7 @@
   "license": "MIT",
   "private": true,
   "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
     "@types/node": "^20.19.43",
     "electron": "^41.7.1",
     "electron-builder": "^26.18.0",

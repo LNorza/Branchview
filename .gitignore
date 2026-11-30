@@ -5,3 +5,4 @@ config.json
 dist/
 public/app.js
 release/
+build/variants/*.png

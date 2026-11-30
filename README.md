@@ -34,7 +34,9 @@ npm install      # instala TypeScript y compila
 npm start        # arranca en http://localhost:4577
 ```
 
-**Como aplicación de escritorio** (no necesita Node instalado, solo `git`): descarga el instalador de tu sistema desde *Releases* — `.exe` (Windows), `.dmg` (macOS), `.AppImage` o `.deb` (Linux) — ábrela como cualquier programa y listo. En Windows y macOS puedes activar *Archivo → Abrir al iniciar sesión*. Los instaladores aún no están firmados, así que Windows (SmartScreen) y macOS (Gatekeeper) mostrarán una advertencia la primera vez.
+**Como aplicación de escritorio** (no necesita Node instalado, solo `git`): descarga el instalador de tu sistema desde *Releases* — `.exe` (Windows), `.dmg` (macOS), `.AppImage` o `.deb` (Linux) — ábrela como cualquier programa y listo. En Windows y macOS puedes activar *Archivo → Abrir al iniciar sesión*. Los instaladores aún no están firmados:
+- **Windows:** SmartScreen avisa; pulsa *Más información → Ejecutar de todas formas*.
+- **macOS:** clic derecho sobre la app → *Abrir* (o `xattr -cr /Applications/Branchview.app` si dice que está dañada).
 
 **Como comando global** (para usarlo desde cualquier carpeta):
 
@@ -92,6 +94,14 @@ La app envuelve el mismo servidor local en una ventana propia (`src/electron/mai
 | `npm run dist` | Genera los instaladores del sistema donde lo ejecutes |
 
 Cada sistema se compila en su propio sistema (un `.dmg` solo se genera en macOS); para eso `.github/workflows/release.yml` construye los tres al subir una etiqueta `v*` y adjunta los instaladores a una release en borrador. En Linux la app se lanza con `--no-sandbox` (el AppImage y el `.deb` lo incluyen): solo carga su propia interfaz local. El icono es `build/icon.svg` (variante A; las alternativas B y C están en `build/variants/`); `node scripts/make-icons.js <a|b|c>` lo renderiza a `build/icon.png`.
+
+## Publicar una versión
+
+1. Anota los cambios en `CHANGELOG.md` y commitea.
+2. `npm version patch -m "chore(release): %s"` (o `minor`/`major`): sube la versión en `package.json`, commitea y crea la etiqueta `vX.Y.Z`.
+3. `git push --follow-tags`: GitHub Actions compila los instaladores de Windows, macOS y Linux y los reúne en una **release en borrador**; revísala en *Releases* y publícala.
+
+`.github/workflows/ci.yml` corre el typecheck y las pruebas en los tres sistemas en cada push.
 
 ## Desarrollo
 

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Git Panel</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside id="sidebar">
+    <div class="side-head">
+      <strong>Repos</strong>
+      <span>
+        <button id="btn-refresh-all" title="Actualizar lista">⟳</button>
+        <button id="btn-add" title="Agregar repo">＋</button>
+      </span>
+    </div>
+    <ul id="repo-list"></ul>
+  </aside>
+  <main id="main">
+    <div class="empty">Agrega un repo con <b>＋</b> para empezar.</div>
+  </main>
+
+  <dialog id="dlg-add">
+    <form method="dialog" class="dlg">
+      <h3>Agregar repositorios</h3>
+      <label>Ruta de un repo, o de una carpeta que contenga varios
+        <input id="add-path" type="text" placeholder="/home/usuario/proyectos" autocomplete="off">
+      </label>
+      <div class="row">
+        <button type="button" id="add-direct">Agregar esta ruta</button>
+        <button type="button" id="add-scan">Buscar repos dentro</button>
+      </div>
+      <ul id="scan-list"></ul>
+      <p id="add-msg" class="msg"></p>
+      <div class="row end">
+        <button type="button" id="add-selected" hidden>Agregar seleccionados</button>
+        <button value="cancel">Cerrar</button>
+      </div>
+    </form>
+  </dialog>
+  <script src="app.js"></script>
+</body>
+</html>

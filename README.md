@@ -1,0 +1,78 @@
+# Git Panel
+
+Un panel local y ligero para ver el estado de tus repositorios git desde el navegador: **cambios pendientes, grafo de commits y qué falta por subir o bajar**, parecido al *Source Control* de VS Code pero sin abrir VS Code.
+
+- Sin dependencias: solo **Node.js ≥ 18** y `git`.
+- Corre en tu máquina, no manda nada a terceros.
+- Fase 1 es **solo lectura**: no modifica tu código ni tus commits.
+
+## ¿Por qué existe?
+
+El panel de Source Control de VS Code es muy cómodo para dar seguimiento a un repo: muestra los cambios sin commit, el grafo con las ramas y qué commits ya están en el remoto. Pero obliga a abrir un editor completo solo para eso, y trabajando con varios repos se vuelve repetitivo abrir uno por uno.
+
+Las alternativas existentes (lazygit, Sublime Merge, GitKraken, etc.) son buenas, pero son terminal, de pago o más pesadas de lo que hacía falta. Este proyecto nació para tener una herramienta **propia, mínima y fácil de llevar a otro equipo**: se clona, se ejecuta y listo.
+
+## ¿Qué problema resuelve?
+
+| Necesidad | Cómo la resuelve |
+|---|---|
+| Ver de un vistazo en qué repos tengo trabajo pendiente | Lista lateral con `●` cambios sin commit, `↑` commits por subir y `↓` por bajar |
+| Saber qué commits **no he hecho push** | Se marcan en el grafo con un **anillo naranja** |
+| Saber qué hay en el remoto que **aún no tengo** | Se marcan con un círculo **punteado azul** |
+| Entender cómo se bifurcaron y unieron las ramas | Grafo con carriles de colores, merges, ramas, tags y `origin/*` |
+| Revisar cambios antes de commitear | Conflictos, preparados (staged), modificados y sin seguimiento, con su diff |
+| Trabajar solo con los repos que me interesan | Tú eliges qué repos seguir; la lista se guarda localmente |
+
+## Instalación
+
+Requisitos: [Node.js](https://nodejs.org) 18 o superior y `git`.
+
+```bash
+git clone https://github.com/<tu-usuario>/git-panel.git
+cd git-panel
+npm start
+```
+
+Abre **http://localhost:4577** en el navegador. No hay `npm install` porque no usa dependencias.
+
+## Uso
+
+1. Pulsa **＋** y escribe la ruta de un repo, o la de una carpeta (por ejemplo `~/proyectos`) y pulsa *Buscar repos dentro* para marcar varios.
+2. Elige un repo en la lista: a la izquierda verás el grafo y a la derecha los cambios pendientes. Haz clic en un archivo para ver su diff.
+3. Pulsa **Fetch** para actualizar lo que se sabe del remoto (`git fetch --all --prune`) y que los indicadores `↑`/`↓` sean reales. Es lo único que escribe, y no toca tu código local.
+4. El botón **⟳** relee el estado local. También se actualiza al volver a la ventana.
+
+Quitar un repo de la lista (`×`) **no borra nada** en disco.
+
+### Configuración (opcional)
+
+Los repos que eliges se guardan en `config.json` (ignorado por git, es local a cada equipo). Puedes partir de `config.example.json`.
+
+| Variable | Uso |
+|---|---|
+| `PORT=5000 npm start` | Cambiar el puerto (por defecto 4577) |
+| `GITPANEL_CONFIG=/ruta/config.json` | Usar otro archivo de configuración |
+
+## Seguridad
+
+- Escucha solo en `127.0.0.1` y rechaza cualquier cabecera `Host` distinta (protege contra DNS rebinding).
+- Solo opera sobre repos de tu lista y ejecuta `git` sin shell (`execFile`), sin interpolar comandos.
+- Las peticiones que modifican algo exigen una cabecera propia (`X-Requested-With`).
+- La interfaz no usa `innerHTML`: mensajes de commit y nombres de archivo nunca se interpretan como HTML.
+
+## Pruebas
+
+```bash
+npm test
+```
+
+## Hoja de ruta
+
+- [x] **Fase 1:** visualización (repos, cambios pendientes, grafo, fetch)
+- [ ] **Fase 2:** acciones básicas (stage/unstage, commit, push, pull)
+- [ ] **Fase 3:** ramas, merge, stash y detalle de commit
+- [ ] **Fase 4:** refresco automático, tablero multi-repo, búsqueda, atajos y empaquetado
+
+## Licencia
+
+[MIT](LICENSE)

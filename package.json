@@ -69,7 +69,8 @@
       "category": "Development",
       "executableArgs": [
         "--no-sandbox"
-      ]
+      ],
+      "icon": "build/icons"
     },
     "win": {
       "target": [

@@ -66,3 +66,19 @@ test('sugiere el comando según package.json', () => {
   fs.writeFileSync(path.join(d, 'pnpm-lock.yaml'), '');
   assert.strictEqual(R.suggest(d), 'pnpm run dev');
 });
+
+test('con salida muy rápida solo se envían las últimas líneas y se cuenta lo omitido', async () => {
+  const d = dir();
+  R.start(d, script(d, "let s = ''; for (let i = 0; i < 6000; i++) s += 'l' + i + '\\n'; process.stdout.write(s);"));
+  await until(() => !R.isRunning(d));
+  const a = R.logs(d, '', 0);
+  assert.strictEqual(a.lines.length, 2000);
+  assert.ok(a.skipped > 0);
+  assert.strictEqual(a.lines.at(-1)!.t, '[proceso terminado con código 0]');
+  assert.strictEqual(a.next, a.lines.at(-1)!.id);
+  const b = R.logs(d, '', 10); // lectura incremental: tope menor, y el contador cuadra
+  assert.strictEqual(b.lines.length, 500);
+  assert.ok(b.skipped > 0);
+  assert.strictEqual(b.lines.at(-1)!.id, a.next); // lo que se envía son siempre las más recientes
+  assert.strictEqual(R.logs(d, '', a.next).lines.length, 0);
+});

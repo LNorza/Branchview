@@ -168,3 +168,4 @@ a.btnlink { background: var(--accent); color: var(--bg); border-radius: 6px; pad
 .cb { font-weight: 700; }
 .c30, .c90 { color: var(--dim); } .c31, .c91 { color: var(--del); } .c32, .c92 { color: var(--add); } .c33, .c93 { color: var(--warn); }
 .c34, .c94 { color: var(--accent); } .c35, .c95 { color: var(--hunk); } .c36, .c96 { color: #0891b2; } .c37, .c97 { color: var(--fg); }
+.runlog:empty::before { content: attr(data-empty); color: var(--dim); font-style: italic; }

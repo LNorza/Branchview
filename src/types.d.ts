@@ -122,4 +122,9 @@ export interface RunInfo {
   command: string;
   suggested: string | null;
 }
-export interface RunLog extends RunInfo { lines: RunLine[]; next: number }
+export interface RunLog extends RunInfo {
+  lines: RunLine[];
+  /** Líneas anteriores que no se enviaron por ser demasiadas de golpe. */
+  skipped: number;
+  next: number;
+}

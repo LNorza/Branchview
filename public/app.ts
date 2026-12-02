@@ -5,7 +5,7 @@ interface DiffState extends PatchState { file: string; kind: DiffKind }
 interface SearchView { q: string; hits?: SearchHit[]; loading?: boolean; error?: string }
 interface CommitView { from: 'graph' | 'search'; hash: string; detail?: CommitDetail; error?: string; file?: CommitFile; patch: PatchState | null }
 interface EnvEdit { file: string; original: string; content: string; ignored: boolean; loading?: boolean; error?: string }
-interface RunState { path: string; lines: RunLine[]; since: number; info: RunInfo | null; cmd: string | null; stick: boolean }
+interface RunState { path: string; el: HTMLElement; since: number; info: RunInfo | null; cmd: string | null; stick: boolean; scroll: number }
 interface AppState {
   repos: RepoEntry[];
   current: string | null;
@@ -203,7 +203,7 @@ function renderMain(): void {
   const banner = mergeBanner(s) ?? rebaseBanner(s);
   paint(head, ...(banner ? [banner] : []), body);
   for (const sel of KEEP_SCROLL) { const el = document.querySelector(sel); if (el) el.scrollTop = state.scrolls[sel] ?? 0; }
-  if (state.view === 'run' && state.run?.stick) { const el = document.getElementById('run-log'); if (el) el.scrollTop = el.scrollHeight; }
+  if (state.view === 'run' && state.run) state.run.el.scrollTop = state.run.stick ? state.run.el.scrollHeight : state.run.scroll; // al reinsertarse el log, el navegador pierde su scroll
 }
 const KEEP_SCROLL = ['.graph-scroll', '.cfiles', '.changes'];
 
@@ -356,8 +356,21 @@ function setTab(id: AppState['tab']): void {
 
 const runKey = (i: RunInfo | null): string => i ? [i.running, i.stopping, i.code, i.signal, i.command, i.suggested].join('|') : '';
 
+const MAX_DOM_LINES = 2000;
+
+/** El elemento del log se crea una sola vez y se reutiliza en cada repintado: así no se reconstruyen miles de líneas. */
+function newRunState(path: string): RunState {
+  const run: RunState = { path, el: document.createElement('div'), since: 0, info: null, cmd: null, stick: true, scroll: 0 };
+  run.el.id = 'run-log'; run.el.className = 'runlog mono';
+  run.el.addEventListener('scroll', () => {
+    run.scroll = run.el.scrollTop;
+    run.stick = run.el.scrollHeight - run.el.scrollTop - run.el.clientHeight < 40;
+  });
+  return run;
+}
+
 function ensureRun(): RunState {
-  if (!state.run || state.run.path !== state.current) state.run = { path: cur(), lines: [], since: 0, info: null, cmd: null, stick: true };
+  if (!state.run || state.run.path !== state.current) state.run = newRunState(cur());
   return state.run;
 }
 
@@ -369,17 +382,15 @@ async function pollRun(): Promise<void> {
   try {
     const r = await api<RunLog>('/api/run?' + qs({ path: run.path, since: run.since }));
     if (state.run !== run) return; // cambió de repo mientras tanto
-    if (r.next < run.since) { run.lines = []; run.since = 0; } // el servidor reinició: volver a leer todo
+    if (r.next < run.since) { run.el.replaceChildren(); run.since = 0; } // el servidor reinició: volver a leer todo
     const before = runKey(run.info);
     run.info = r;
     if (run.cmd === null) run.cmd = r.command;
-    if (r.lines.length) {
-      run.lines.push(...r.lines);
-      if (run.lines.length > 5000) run.lines.splice(0, run.lines.length - 5000);
+    if (r.lines.length || r.skipped) {
+      appendRunLines(run, r.lines, r.skipped);
       run.since = r.next;
     }
     if (runKey(r) !== before) renderMain();
-    else if (r.lines.length && state.view === 'run') appendRunLines(r.lines);
   } catch { /* servidor ocupado o reiniciando: se reintenta */ }
   finally { runPolling = false; }
 }
@@ -416,21 +427,21 @@ function ansi(raw: string): Kid {
 
 const runLineEl = (l: RunLine): HTMLElement => h('div', { class: 'rl ' + l.s }, ansi(l.t) || ' ');
 
-function appendRunLines(lines: RunLine[]): void {
-  const el = document.getElementById('run-log');
-  if (!el) return;
-  const stick = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-  el.append(...lines.map(runLineEl));
-  while (el.childElementCount > 5000) el.firstElementChild?.remove();
-  if (stick) el.scrollTop = el.scrollHeight;
+function appendRunLines(run: RunState, lines: RunLine[], skipped: number): void {
+  const el = run.el;
+  const frag = document.createDocumentFragment(); // un solo cambio en el DOM por ciclo
+  if (skipped) frag.append(runLineEl({ id: 0, s: 'sys', t: `… ${skipped} líneas omitidas (salida demasiado rápida)` }));
+  for (const l of lines) frag.append(runLineEl(l));
+  el.append(frag);
+  const extra = el.childElementCount - MAX_DOM_LINES;
+  for (let k = 0; k < extra; k++) el.firstElementChild?.remove();
+  if (run.stick) el.scrollTop = el.scrollHeight;
 }
 
 function renderRunLog(run: RunState): HTMLElement {
   const i = run.info;
-  const log = h('div', {
-    id: 'run-log', class: 'runlog mono',
-    onscroll: (e: Event) => { const el = e.target as HTMLElement; run.stick = el.scrollHeight - el.scrollTop - el.clientHeight < 40; },
-  }, run.lines.length ? run.lines.map(runLineEl) : h('div', { class: 'rl sys' }, i?.command ? 'Pulsa Iniciar para ejecutar: ' + i.command : 'Configura un comando en el panel de la derecha.'));
+  const log = run.el;
+  log.dataset.empty = i?.command ? 'Pulsa Iniciar para ejecutar: ' + i.command : 'Configura un comando en el panel de la derecha.';
   return h('div', { class: 'graph-wrap' },
     h('div', { class: 'diff-head' },
       h('button', { onclick: backToGraph, title: 'Volver al grafo (Esc)' }, '← Grafo'),
@@ -467,7 +478,7 @@ function runTab(s: RepoStatus): HTMLElement {
       h('button', { class: 'primary', disabled: running || !saved || dirty, onclick: () => void runAction('Iniciar', 'run-start'), title: dirty ? 'Guarda el comando primero' : saved ? 'Ejecuta el comando en la carpeta del repo' : 'Configura un comando' }, '▶ Iniciar'),
       h('button', { disabled: !running || i?.stopping, onclick: () => void runAction('Detener', 'run-stop', 'Deteniendo…'), title: 'Detiene el proceso y todos sus hijos' }, '■ Detener'),
       h('button', { disabled: !saved || dirty || i?.stopping, onclick: () => void runAction('Reiniciar', 'run-restart', 'Reiniciando…'), title: 'Detiene y vuelve a lanzar' }, '↻ Reiniciar'),
-      h('button', { onclick: () => { run.lines = []; void act('Limpiar', 'run-clear', null).then(() => pollRun()); }, title: 'Borra el log' }, 'Limpiar')),
+      h('button', { onclick: () => { run.el.replaceChildren(); void act('Limpiar', 'run-clear', null).then(() => pollRun()); }, title: 'Borra el log' }, 'Limpiar')),
     h('div', { class: 'clean' }, running
       ? `En ejecución desde ${ago(i?.startedAt ?? Date.now())} · PID ${i?.pid}. Los procesos se cierran al salir de la app.`
       : `Se ejecuta en ${s.branch ? 'la carpeta del repo' : '—'} con tu shell; la salida se muestra a la izquierda.`));

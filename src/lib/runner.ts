@@ -7,6 +7,9 @@ import path from 'node:path';
 import type { RunInfo, RunLine, RunLog } from '../types';
 
 const MAX_LINES = 5000;
+const TRIM_SLACK = 500; // se recorta por lotes: un splice por línea sería O(n) con salida muy rápida
+const POLL_LIMIT = 500; // máximo de líneas por respuesta (las más recientes)
+const FIRST_LIMIT = 2000; // al abrir el log por primera vez
 const MAX_LINE = 20000;
 const KILL_GRACE_MS = 5000;
 const win32 = process.platform === 'win32';
@@ -28,7 +31,7 @@ const procs = new Map<string, Proc>();
 
 function push(p: Proc, s: RunLine['s'], text: string): void {
   p.lines.push({ id: p.nextId++, s, t: text.length > MAX_LINE ? text.slice(0, MAX_LINE) + '…' : text });
-  if (p.lines.length > MAX_LINES) p.lines.splice(0, p.lines.length - MAX_LINES);
+  if (p.lines.length > MAX_LINES + TRIM_SLACK) p.lines.splice(0, p.lines.length - MAX_LINES);
 }
 
 function feed(p: Proc, s: 'out' | 'err', chunk: string): void {
@@ -65,11 +68,17 @@ export function info(repo: string, saved: string): RunInfo {
   };
 }
 
-/** Líneas con id mayor que `since`. */
+/** Líneas con id mayor que `since` (las más recientes si son demasiadas; `skipped` cuenta las que se omiten). */
 export function logs(repo: string, saved: string, since: number): RunLog {
   const p = procs.get(repo);
-  const lines = p ? p.lines.filter((l) => l.id > since) : [];
-  return { ...info(repo, saved), lines, next: p ? p.nextId - 1 : 0 };
+  if (!p) return { ...info(repo, saved), lines: [], skipped: 0, next: 0 };
+  const first = p.lines[0]?.id ?? p.nextId; // los ids son consecutivos: se localiza por posición, sin recorrer todo
+  const from = Math.min(Math.max(since + 1 - first, 0), p.lines.length);
+  let lines = p.lines.slice(from);
+  const limit = since === 0 ? FIRST_LIMIT : POLL_LIMIT;
+  let skipped = 0;
+  if (lines.length > limit) { skipped = lines.length - limit; lines = lines.slice(-limit); }
+  return { ...info(repo, saved), lines, skipped, next: p.nextId - 1 };
 }
 
 export function clear(repo: string): void {

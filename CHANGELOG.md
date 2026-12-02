@@ -1,5 +1,11 @@
 # Cambios
 
+## 0.4.0
+
+- **Run desde la lista de repos:** cada repo muestra sus botones de iniciar, detener y reiniciar (o configurar el comando) a la derecha de la rama y los indicadores de cambios, subir y bajar. También hay un botón para restablecer el comando.
+- **Iconos de Lucide** en lugar de caracteres sueltos, con icono y texto centrados en todos los botones.
+- **Mejorado:** el log de Run se limita y agrupa para que no se trabe con procesos muy verbosos.
+
 ## 0.3.0
 
 - **Rebase y Pull --rebase:** en la pestaña Ramas, **Rebase** sobre otra rama; junto a Pull, **Pull --rebase**. Piden confirmación y exigen el árbol limpio. Si hay conflictos queda un aviso con **Continuar rebase**, **Omitir commit** y **Abortar rebase**. Tras rebasar commits ya subidos, el push requiere force (la app no lo hace).

@@ -1,5 +1,9 @@
 # Cambios
 
+## 0.4.1
+
+- **Corregido:** en la app de escritorio, Run no encontraba `node`, `npm`, `pnpm` ni `yarn` instalados con nvm, fnm o volta, porque al abrirla desde el menú no heredaba el PATH de la terminal. Ahora toma el PATH de tu shell de login.
+
 ## 0.4.0
 
 - **Run desde la lista de repos:** cada repo muestra sus botones de iniciar, detener y reiniciar (o configurar el comando) a la derecha de la rama y los indicadores de cambios, subir y bajar. También hay un botón para restablecer el comando.

@@ -74,6 +74,33 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs?: Attrs, ...kids
   return el;
 }
 
+// Iconos de Lucide (https://lucide.dev, ISC), inline para no depender de nada externo.
+const ICONS: Record<string, string> = {
+  play: '<polygon points="6 3 20 12 6 21 6 3"/>',
+  square: '<rect width="14" height="14" x="5" y="5" rx="2"/>',
+  'rotate-cw': '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
+  'rotate-ccw': '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+  terminal: '<polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  'refresh-cw': '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  'layout-grid': '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
+  'circle-help': '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
+  'git-branch': '<line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
+  'arrow-up': '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
+  'arrow-down': '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
+  'arrow-left': '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+  dot: '<circle cx="12" cy="12" r="5" fill="currentColor"/>',
+};
+function icon(name: string, size = 14): SVGSVGElement {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', class: 'ico', 'aria-hidden': 'true' })) el.setAttribute(k, String(v));
+  el.innerHTML = ICONS[name] ?? ''; // solo constantes de arriba, nunca datos del repo
+  return el;
+}
+/** Texto + icono centrados en una sola línea. */
+const withIcon = (name: string, label?: string): Kid[] => label ? [icon(name), h('span', null, label)] : [icon(name)];
+
 interface ApiOptions { method?: string; body?: object | null }
 
 async function api<T = Record<string, never>>(url: string, opts: ApiOptions = {}): Promise<T> {
@@ -103,7 +130,7 @@ async function loadRepos(): Promise<void> {
     void selectRepo((repos.find((r) => r.path === last) ?? repos[0]!).path);
   } else if (state.current && !repos.some((r) => r.path === state.current)) {
     state.current = null;
-    $('#main').replaceChildren(h('div', { class: 'empty' }, 'Agrega un repo con ＋ para empezar.'));
+    $('#main').replaceChildren(h('div', { class: 'empty' }, 'Agrega un repo con el botón + para empezar.'));
   }
 }
 
@@ -114,19 +141,18 @@ function renderSidebar(): void {
   if (!shown.length && state.repos.length) { ul.replaceChildren(h('li', { class: 'none' }, 'Ningún repo coincide')); return; }
   ul.replaceChildren(...shown.map((r) => {
     const sub = 'error' in r
-      ? h('span', { class: 'ind err' }, '⚠ ', r.error.split('\n')[0])
+      ? h('span', { class: 'ind err' }, r.error.split('\n')[0])
       : [
           h('span', { class: 'branch mono', title: r.branch }, r.branch || '—'),
-          r.changes ? h('span', { class: 'ind dirty', title: 'Cambios sin commit' }, `● ${r.changes}`) : null,
-          r.ahead ? h('span', { class: 'ind up', title: 'Commits sin subir' }, `↑${r.ahead}`) : null,
-          r.behind ? h('span', { class: 'ind down', title: 'Commits por bajar' }, `↓${r.behind}`) : null,
-          r.running ? h('span', { class: 'ind run', title: 'Proceso en ejecución (pestaña Run)' }, '▶') : null,
+          r.changes ? h('span', { class: 'ind dirty', title: 'Cambios sin commit' }, [icon('dot', 10), String(r.changes)]) : null,
+          r.ahead ? h('span', { class: 'ind up', title: 'Commits sin subir' }, [icon('arrow-up', 12), String(r.ahead)]) : null,
+          r.behind ? h('span', { class: 'ind down', title: 'Commits por bajar' }, [icon('arrow-down', 12), String(r.behind)]) : null,
+          r.running ? h('span', { class: 'ind run', title: 'Proceso en ejecución (pestaña Run)' }, icon('play', 11)) : null,
         ];
     return h('li', { class: r.path === state.current ? 'active' : '', title: r.path, onclick: () => void selectRepo(r.path) },
       h('div', { class: 'r-name' }, r.name),
-      h('div', { class: 'r-sub' }, sub),
-      'error' in r ? null : sidebarRunControls(r),
-      h('button', { class: 'r-x', title: 'Quitar de la lista (no borra nada)', onclick: (e: Event) => { e.stopPropagation(); void removeRepo(r); } }, '×'));
+      h('div', { class: 'r-row' }, h('div', { class: 'r-sub' }, sub), 'error' in r ? null : sidebarRunControls(r)),
+      h('button', { class: 'r-x', title: 'Quitar de la lista (no borra nada)', onclick: (e: Event) => { e.stopPropagation(); void removeRepo(r); } }, icon('x', 12)));
   }));
 }
 
@@ -135,15 +161,15 @@ const runBusy = new Set<string>();
 
 function sidebarRunControls(r: RepoSummary): HTMLElement {
   const busy = runBusy.has(r.path);
-  const btn = (label: string, title: string, fn: () => void, extra = ''): HTMLElement =>
-    h('button', { class: 'mini ' + extra, disabled: busy, title, onclick: (e: Event) => { e.stopPropagation(); fn(); } }, label);
+  const btn = (ic: string, title: string, fn: () => void, extra = ''): HTMLElement =>
+    h('button', { class: 'mini ibtn ' + extra, disabled: busy, title, 'aria-label': title, onclick: (e: Event) => { e.stopPropagation(); fn(); } }, icon(ic, 13));
   if (r.running) return h('div', { class: 'r-run' },
-    btn('■ Detener', 'Detiene el proceso y todos sus hijos', () => void sidebarRun(r, 'run-stop')),
-    btn('↻ Reiniciar', 'Detiene y vuelve a lanzar', () => void sidebarRun(r, 'run-restart')));
+    btn('square', 'Detener: cierra el proceso y todos sus hijos', () => void sidebarRun(r, 'run-stop')),
+    btn('rotate-cw', 'Reiniciar: detiene y vuelve a lanzar', () => void sidebarRun(r, 'run-restart')));
   if (!r.command) return h('div', { class: 'r-run' },
-    btn('▶ Configurar', 'Define el comando para ejecutar este repo', () => void openRunConfig(r.path)));
+    btn('terminal', 'Configurar el comando para ejecutar este repo', () => void openRunConfig(r.path)));
   return h('div', { class: 'r-run' },
-    btn('▶ Iniciar', r.command, () => void sidebarRun(r, 'run-start'), 'go'));
+    btn('play', 'Iniciar: ' + r.command, () => void sidebarRun(r, 'run-start'), 'go'));
 }
 
 async function sidebarRun(r: RepoSummary, action: 'run-start' | 'run-stop' | 'run-restart'): Promise<void> {
@@ -209,20 +235,20 @@ function renderMain(): void {
   const repo = state.repos.find((r) => r.path === state.current);
   const head = h('div', { class: 'head' },
     h('h2', null, repo ? repo.name : ''),
-    h('span', { class: 'pill mono' }, '⎇ ', s.branch),
+    h('span', { class: 'pill mono' }, icon('git-branch', 12), h('span', null, s.branch)),
     s.hasUpstream
       ? h('span', { class: 'path mono' }, '→ ', s.upstream)
       : h('span', { class: 'pill up' }, 'sin upstream'),
-    s.ahead ? h('span', { class: 'pill up', title: 'Commits sin subir (push)' }, `↑ ${s.ahead} por subir`) : null,
-    s.behind ? h('span', { class: 'pill down', title: 'Commits por bajar (pull)' }, `↓ ${s.behind} por bajar`) : null,
+    s.ahead ? h('span', { class: 'pill up', title: 'Commits sin subir (push)' }, [icon('arrow-up', 12), `${s.ahead} por subir`]) : null,
+    s.behind ? h('span', { class: 'pill down', title: 'Commits por bajar (pull)' }, [icon('arrow-down', 12), `${s.behind} por bajar`]) : null,
     h('span', { class: 'path' }, state.current),
     h('span', { class: 'spacer' }),
     searchBox(),
     h('button', { id: 'btn-fetch', onclick: () => void doFetch(), title: 'git fetch --all --prune: actualiza lo que sabemos del remoto' }, 'Fetch'),
-    h('button', { onclick: () => void act('Pull', 'pull', null, 'Pull…'), disabled: !s.hasUpstream, title: s.hasUpstream ? 'git pull --ff-only: solo avanza si no hay divergencia' : 'La rama no tiene upstream' }, s.behind ? `Pull ↓${s.behind}` : 'Pull'),
+    h('button', { onclick: () => void act('Pull', 'pull', null, 'Pull…'), disabled: !s.hasUpstream, title: s.hasUpstream ? 'git pull --ff-only: solo avanza si no hay divergencia' : 'La rama no tiene upstream' }, withIcon('arrow-down', s.behind ? `Pull ${s.behind}` : 'Pull')),
     h('button', { onclick: () => void pullRebase(s), disabled: !s.hasUpstream || s.rebasing || s.merging, title: s.hasUpstream ? 'git pull --rebase: reaplica tus commits locales sobre el upstream (reescribe tus commits sin subir)' : 'La rama no tiene upstream' }, 'Pull --rebase'),
-    h('button', { onclick: () => void act('Push', 'push', null, 'Push…'), disabled: s.hasUpstream && !s.ahead, title: s.hasUpstream ? 'git push' : 'Publica la rama y configura su upstream' }, s.ahead ? `Push ↑${s.ahead}` : 'Push'),
-    h('button', { onclick: () => void refreshAll(), title: 'Releer estado local' }, '⟳'));
+    h('button', { onclick: () => void act('Push', 'push', null, 'Push…'), disabled: s.hasUpstream && !s.ahead, title: s.hasUpstream ? 'git push' : 'Publica la rama y configura su upstream' }, withIcon('arrow-up', s.ahead ? `Push ${s.ahead}` : 'Push')),
+    h('button', { onclick: () => void refreshAll(), title: 'Releer estado local', 'aria-label': 'Releer estado local' }, icon('refresh-cw')));
 
   const center = state.view === 'commit' && state.commit ? renderCommit(state.commit)
     : state.view === 'search' && state.search ? renderSearch(state.search)
@@ -359,7 +385,7 @@ function renderPanel(s: RepoStatus): HTMLElement {
       tab('branches', `Ramas (${state.branches.filter((b) => b.kind === 'local').length})`),
       tab('stash', state.stashes.length ? `Stash (${state.stashes.length})` : 'Stash'),
       tab('env', state.envFiles?.length ? `Env (${state.envFiles.length})` : 'Env'),
-      tab('run', state.run?.info?.running ? 'Run ▶' : 'Run')),
+      tab('run', state.run?.info?.running ? 'Run' : 'Run')),
     content);
 }
 
@@ -476,9 +502,9 @@ function renderRunLog(run: RunState): HTMLElement {
   log.dataset.empty = i?.command ? 'Pulsa Iniciar para ejecutar: ' + i.command : 'Configura un comando en el panel de la derecha.';
   return h('div', { class: 'graph-wrap' },
     h('div', { class: 'diff-head' },
-      h('button', { onclick: backToGraph, title: 'Volver al grafo (Esc)' }, '← Grafo'),
+      h('button', { onclick: backToGraph, title: 'Volver al grafo (Esc)' }, withIcon('arrow-left', 'Grafo')),
       h('strong', { class: 'mono' }, i?.runCommand ?? i?.command ?? 'Run'),
-      i?.running ? h('span', { class: 'pill', title: `PID ${i.pid}` }, i.stopping ? 'deteniendo…' : '▶ en ejecución')
+      i?.running ? h('span', { class: 'pill', title: `PID ${i.pid}` }, i.stopping ? 'deteniendo…' : withIcon('play', 'en ejecución'))
         : i?.runCommand ? h('span', { class: 'pill up' }, i.signal ? `terminó (${i.signal})` : `terminó (código ${i.code})`) : null),
     log);
 }
@@ -500,7 +526,7 @@ function runTab(s: RepoStatus): HTMLElement {
   const save = h('button', { class: 'primary', onclick: () => void saveRunCommand(run), title: 'Guardar el comando para este repo (Enter)' }, 'Guardar');
   const reset = h('button', {
     onclick: () => resetRunCommand(run), title: saved ? `Volver al comando guardado: ${saved}` : 'Vaciar el campo (no hay comando guardado)',
-  }, '↺ Restablecer');
+  }, withIcon('rotate-ccw', 'Restablecer'));
   // Los botones se habilitan según lo escrito, sin repintar el panel (así no se pierde el foco al teclear).
   const sync = (): void => { const dirty = input.value.trim() !== saved; save.disabled = !dirty; reset.disabled = !dirty; };
   input.addEventListener('input', () => { run.cmd = input.value; sync(); });
@@ -513,7 +539,7 @@ function runTab(s: RepoStatus): HTMLElement {
       h('button', { onclick: () => { run.el.replaceChildren(); void act('Limpiar', 'run-clear', null).then(() => pollRun()); }, title: 'Borra el log' }, 'Limpiar log')),
     h('div', { class: 'clean' }, i?.running
       ? `En ejecución desde ${ago(i.startedAt ?? Date.now())} · PID ${i.pid}. Detén o reinicia desde la lista de repos (izquierda). Los procesos se cierran al salir de la app.`
-      : `Inicia el proceso con ▶ en la lista de repos (izquierda). Se ejecuta en ${s.branch ? 'la carpeta del repo' : '—'} con tu shell.`));
+      : `Inicia el proceso con el botón Iniciar en la lista de repos (izquierda). Se ejecuta en ${s.branch ? 'la carpeta del repo' : '—'} con tu shell.`));
 }
 
 function resetRunCommand(run: RunState): void {
@@ -610,7 +636,7 @@ function renderEnv(e: EnvEdit): HTMLElement {
   ta.value = e.content;
   return h('div', { class: 'graph-wrap' },
     h('div', { class: 'diff-head' },
-      h('button', { onclick: backToGraph, title: 'Volver al grafo (Esc)' }, '← Grafo'),
+      h('button', { onclick: backToGraph, title: 'Volver al grafo (Esc)' }, withIcon('arrow-left', 'Grafo')),
       h('strong', { class: 'mono' }, e.file),
       e.original === '' && !e.loading && !e.error && !dirty ? h('span', { class: 'pill' }, 'nuevo') : null,
       e.ignored ? h('span', { class: 'pill' }, 'ignorado por git') : h('span', { class: 'pill up', title: 'Añádelo a .gitignore para no subir secretos' }, '⚠ git no lo ignora'),
@@ -675,15 +701,15 @@ function branchRow(b: Branch, s: RepoStatus): HTMLElement {
   return h('div', { class: 'brow' + (b.current ? ' cur' : ''), title: `${b.name}\n${b.hash} ${b.subject}` },
     h('div', { class: 'bmain' },
       h('span', { class: 'bname mono' }, (b.current ? '● ' : '') + b.name),
-      b.ahead ? h('span', { class: 'ind up', title: 'Commits sin subir' }, `↑${b.ahead}`) : null,
-      b.behind ? h('span', { class: 'ind down', title: 'Commits por bajar' }, `↓${b.behind}`) : null,
+      b.ahead ? h('span', { class: 'ind up', title: 'Commits sin subir' }, [icon('arrow-up', 12), String(b.ahead)]) : null,
+      b.behind ? h('span', { class: 'ind down', title: 'Commits por bajar' }, [icon('arrow-down', 12), String(b.behind)]) : null,
       b.gone ? h('span', { class: 'ind err', title: 'Su rama remota ya no existe' }, 'sin remoto') : null),
     h('div', { class: 'bsub' }, b.subject),
     b.current ? null : h('div', { class: 'bact' },
       h('button', { class: 'mini', onclick: () => void act('Cambiar de rama', 'branch-switch', { name: b.name }), title: b.kind === 'remote' ? 'Crea una rama local que siga a esta' : 'git switch' }, 'Cambiar'),
       h('button', { class: 'mini', onclick: () => void mergeInto(b, s), disabled: s.merging || s.rebasing, title: `Fusionar ${b.name} en ${s.branch}` }, 'Fusionar'),
       h('button', { class: 'mini', onclick: () => void rebaseOnto(b, s), disabled: s.merging || s.rebasing, title: `Rebasar ${s.branch} sobre ${b.name}` }, 'Rebase'),
-      b.kind === 'local' ? h('button', { class: 'mini', onclick: () => void deleteBranch(b), title: 'Eliminar rama local' }, '×') : null));
+      b.kind === 'local' ? h('button', { class: 'mini', onclick: () => void deleteBranch(b), title: 'Eliminar rama local' }, icon('x', 12)) : null));
 }
 
 function branchesTab(s: RepoStatus): HTMLElement {
@@ -739,7 +765,7 @@ function stashTab(s: RepoStatus): HTMLElement {
       h('div', { class: 'bact' },
         h('button', { class: 'mini', onclick: () => void act('Aplicar stash', 'stash-apply', { hash: x.hash }), title: 'Aplica los cambios y conserva el stash' }, 'Aplicar'),
         h('button', { class: 'mini', onclick: () => void act('Pop del stash', 'stash-pop', { hash: x.hash }), title: 'Aplica los cambios y elimina el stash' }, 'Pop'),
-        h('button', { class: 'mini', onclick: () => { if (confirm('¿Eliminar este stash? No se puede deshacer.')) void act('Eliminar stash', 'stash-drop', { hash: x.hash }); }, title: 'Eliminar' }, '×'))))
+        h('button', { class: 'mini', onclick: () => { if (confirm('¿Eliminar este stash? No se puede deshacer.')) void act('Eliminar stash', 'stash-drop', { hash: x.hash }); }, title: 'Eliminar' }, icon('x', 12)))))
       : h('div', { class: 'clean' }, 'No hay nada guardado'));
 }
 
@@ -763,7 +789,7 @@ function diffBody(p: PatchState, extra = ''): HTMLElement {
 function renderDiff(d: DiffState): HTMLElement {
   return h('div', { class: 'graph-wrap' },
     h('div', { class: 'diff-head' },
-      h('button', { onclick: backToGraph }, '← Grafo'),
+      h('button', { onclick: backToGraph }, withIcon('arrow-left', 'Grafo')),
       h('strong', { class: 'mono' }, d.file),
       h('span', { class: 'pill' }, d.kind === 'staged' ? 'preparado' : d.kind === 'untracked' ? 'nuevo' : 'cambios'),
       d.truncated ? h('span', { class: 'pill up' }, 'recortado') : null),
@@ -803,7 +829,7 @@ async function openCommitFile(c: CommitView, f: CommitFile): Promise<void> {
 
 function renderCommit(c: CommitView): HTMLElement {
   const d = c.detail;
-  const back = h('button', { onclick: backToGraph, title: 'Volver al grafo (Esc)' }, '← Grafo');
+  const back = h('button', { onclick: backToGraph, title: 'Volver al grafo (Esc)' }, withIcon('arrow-left', 'Grafo'));
   if (!d) {
     return h('div', { class: 'graph-wrap' },
       h('div', { class: 'diff-head' }, back, h('strong', { class: 'mono' }, c.hash.slice(0, 7))),
@@ -937,7 +963,7 @@ function renderSearch(sv: SearchView): HTMLElement {
         h('span', { class: 'subj' }, r.subject),
         h('span', { class: 'meta' }, h('span', null, r.author), h('span', null, ago(r.time)))));
   return h('div', { class: 'graph-wrap' },
-    h('div', { class: 'diff-head' }, h('button', { onclick: backToGraph, title: 'Volver al grafo (Esc)' }, '← Grafo'),
+    h('div', { class: 'diff-head' }, h('button', { onclick: backToGraph, title: 'Volver al grafo (Esc)' }, withIcon('arrow-left', 'Grafo')),
       h('strong', null, `Resultados para "${sv.q}"`), sv.hits ? h('span', { class: 'pill' }, sv.hits.length >= 200 ? '200+' : sv.hits.length) : null),
     h('div', { class: 'graph-scroll hits' }, h('div', { class: 'rows' }, rows)));
 }
@@ -947,7 +973,7 @@ function toggleBoard(): void {
   state.board = !state.board;
   if (state.board) renderMain();
   else if (state.current) { if (state.status) renderMain(); void loadRepo(); }
-  else $('#main').replaceChildren(h('div', { class: 'empty' }, 'Agrega un repo con ＋ para empezar.'));
+  else $('#main').replaceChildren(h('div', { class: 'empty' }, 'Agrega un repo con el botón + para empezar.'));
 }
 
 async function boardAction(r: RepoEntry, action: 'fetch' | 'pull' | 'push'): Promise<void> {
@@ -989,19 +1015,19 @@ function renderBoard(): void {
     return h('tr', { class: 'brd', onclick: () => { state.board = false; void selectRepo(r.path); } },
       cell('', h('b', null, r.name), h('div', { class: 'path mono' }, r.path)),
       cell('mono', r.branch ?? '—'),
-      cell('n', r.changes ? h('span', { class: 'ind dirty' }, `● ${r.changes}`) : clean ? h('span', { class: 'ok' }, '✓') : '',
+      cell('n', r.changes ? h('span', { class: 'ind dirty' }, [icon('dot', 10), String(r.changes)]) : clean ? h('span', { class: 'ok' }, '✓') : '',
         r.conflicts ? h('span', { class: 'ind err', title: 'Archivos en conflicto' }, ` ⚠${r.conflicts}`) : null),
-      cell('n', r.ahead ? h('span', { class: 'ind up' }, `↑${r.ahead}`) : ''),
-      cell('n', r.behind ? h('span', { class: 'ind down' }, `↓${r.behind}`) : ''),
+      cell('n', r.ahead ? h('span', { class: 'ind up' }, [icon('arrow-up', 12), String(r.ahead)]) : ''),
+      cell('n', r.behind ? h('span', { class: 'ind down' }, [icon('arrow-down', 12), String(r.behind)]) : ''),
       h('td', { class: 'acts', onclick: (e: Event) => e.stopPropagation() },
         h('button', { class: 'mini', disabled: busy, onclick: () => void boardAction(r, 'fetch') }, busy ? '…' : 'Fetch'),
         h('button', { class: 'mini', disabled: busy || !r.behind || !r.hasUpstream, onclick: () => void boardAction(r, 'pull'), title: 'git pull --ff-only' }, 'Pull'),
         h('button', { class: 'mini', disabled: busy || !r.ahead, onclick: () => void boardAction(r, 'push') }, 'Push')));
   });
   const table = h('table', { class: 'board' },
-    h('thead', null, h('tr', null, h('th', null, 'Repo'), h('th', null, 'Rama'), h('th', { class: 'n' }, 'Cambios'), h('th', { class: 'n' }, '↑ Subir'), h('th', { class: 'n' }, '↓ Bajar'), h('th', null, ''))),
+    h('thead', null, h('tr', null, h('th', null, 'Repo'), h('th', null, 'Rama'), h('th', { class: 'n' }, 'Cambios'), h('th', { class: 'n' }, 'Subir'), h('th', { class: 'n' }, 'Bajar'), h('th', null, ''))),
     h('tbody', null, body));
-  paint(head, h('div', { class: 'boardwrap' }, rows.length ? table : h('div', { class: 'clean' }, state.repos.length ? '✓ Todo al día' : 'Agrega un repo con ＋ para empezar.')));
+  paint(head, h('div', { class: 'boardwrap' }, rows.length ? table : h('div', { class: 'clean' }, state.repos.length ? '✓ Todo al día' : 'Agrega un repo con el botón + para empezar.')));
 }
 
 // ---------- Refresco automático ----------
@@ -1032,6 +1058,7 @@ autoBox.checked = state.auto;
 autoBox.onchange = () => { state.auto = autoBox.checked; try { localStorage.setItem('bv.auto', state.auto ? '1' : '0'); } catch { /* sin localStorage */ } };
 
 $('#repo-filter').addEventListener('input', (e) => { state.repoFilter = (e.target as HTMLInputElement).value; renderSidebar(); });
+for (const [id, ic] of [['btn-help', 'circle-help'], ['btn-board', 'layout-grid'], ['btn-refresh-all', 'refresh-cw'], ['btn-add', 'plus']] as const) $('#' + id).replaceChildren(icon(ic, 15));
 $('#btn-board').onclick = () => toggleBoard();
 $('#btn-help').onclick = () => helpDlg.showModal();
 

@@ -172,3 +172,22 @@ a.btnlink { background: var(--accent); color: var(--bg); border-radius: 6px; pad
 .r-run { display: flex; gap: 6px; margin-top: 4px; }
 .r-run .mini { font-size: 11px; padding: 1px 8px; }
 .r-run .mini.go { color: var(--add); }
+
+/* Iconos Lucide y alineación centrada de icono + texto */
+.ico { flex: none; display: block; }
+button, .pill, .ind, .badge, a.btnlink { display: inline-flex; align-items: center; justify-content: center; gap: 6px; line-height: 1.2; }
+.side-btns { display: flex; gap: 4px; align-items: center; }
+.side-btns button { width: 28px; height: 28px; padding: 0; }
+.pill { gap: 4px; }
+.ind { gap: 2px; }
+.tab { display: flex; }
+.r-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; }
+.r-row .r-sub { margin-top: 0; flex: 1; min-width: 0; flex-wrap: nowrap; align-items: center; }
+.r-row .r-sub > * { display: inline-flex; align-items: center; }
+.r-row .r-sub .branch { display: block; flex: 0 1 auto; min-width: 0; }
+.r-row .r-run { margin-top: 0; flex: none; }
+.r-run .ibtn { width: 24px; height: 22px; padding: 0; }
+.r-run .mini.go { color: var(--add); }
+.r-x { width: 20px; height: 20px; padding: 0; align-items: center; justify-content: center; }
+#repo-list li:hover .r-x { display: inline-flex; }
+button.mini { align-items: center; }

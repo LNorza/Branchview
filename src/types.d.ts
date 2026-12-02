@@ -101,3 +101,6 @@ export interface SearchHit { hash: string; author: string; time: number; subject
 
 export interface UpdateInfo { enabled: boolean; available: boolean; current: string; latest?: string; url?: string }
 export interface Settings { checkUpdates: boolean }
+
+export interface EnvFile { file: string; /** git lo ignora (no se subirá por accidente). */ ignored: boolean }
+export interface EnvContent { file: string; content: string; ignored: boolean }

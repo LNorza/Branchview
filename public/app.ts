@@ -1,22 +1,26 @@
-import type { Branch, CommitDetail, CommitFile, DiffKind, DiffResult, FileChange, GraphData, RepoEntry, RepoStatus, ScanResult, MergeResult, RebaseResult, SearchHit, Settings, Stash, UpdateInfo } from '../src/types';
+import type { Branch, CommitDetail, CommitFile, DiffKind, DiffResult, FileChange, GraphData, RepoEntry, RepoStatus, ScanResult, MergeResult, RebaseResult, EnvContent, EnvFile, SearchHit, Settings, Stash, UpdateInfo } from '../src/types';
 
 interface PatchState extends Partial<DiffResult> { loading?: boolean; error?: string }
 interface DiffState extends PatchState { file: string; kind: DiffKind }
 interface SearchView { q: string; hits?: SearchHit[]; loading?: boolean; error?: string }
 interface CommitView { from: 'graph' | 'search'; hash: string; detail?: CommitDetail; error?: string; file?: CommitFile; patch: PatchState | null }
+interface EnvEdit { file: string; original: string; content: string; ignored: boolean; loading?: boolean; error?: string }
 interface AppState {
   repos: RepoEntry[];
   current: string | null;
   status: RepoStatus | null;
   graph: GraphData | null;
   limit: number;
-  view: 'graph' | 'diff' | 'commit' | 'search';
+  view: 'graph' | 'diff' | 'commit' | 'search' | 'env';
   diff: DiffState | null;
   commit: CommitView | null;
   scrolls: Record<string, number>;
   branches: Branch[];
   stashes: Stash[];
-  tab: 'changes' | 'branches' | 'stash';
+  tab: 'changes' | 'branches' | 'stash' | 'env';
+  envFiles: EnvFile[] | null;
+  env: EnvEdit | null;
+  newEnv: string;
   newBranch: string;
   stashMsg: string;
   stashUntracked: boolean;
@@ -30,7 +34,7 @@ interface AppState {
   drafts: Record<string, string>;
   busy: boolean;
 }
-const state: AppState = { repos: [], current: null, status: null, graph: null, limit: 300, view: 'graph', diff: null, commit: null, scrolls: {}, drafts: {}, busy: false, branches: [], stashes: [], tab: 'changes', newBranch: '', stashMsg: '', stashUntracked: true,
+const state: AppState = { repos: [], current: null, status: null, graph: null, limit: 300, view: 'graph', diff: null, commit: null, scrolls: {}, drafts: {}, busy: false, branches: [], stashes: [], tab: 'changes', envFiles: null, env: null, newEnv: '', newBranch: '', stashMsg: '', stashUntracked: true,
   board: false, boardOnlyPending: false, boardBusy: [], search: null, searchText: '', repoFilter: '', auto: true };
 
 function $<T extends HTMLElement = HTMLElement>(sel: string): T {
@@ -131,6 +135,8 @@ async function removeRepo(r: RepoEntry): Promise<void> {
 
 // ---------- Repo ----------
 async function selectRepo(p: string): Promise<void> {
+  if (p !== state.current && !confirmDiscardEnv()) return;
+  state.envFiles = null; state.env = null;
   state.current = p; state.limit = 300; state.view = 'graph'; state.diff = null; state.commit = null; state.scrolls = {}; state.tab = 'changes';
   state.board = false; state.search = null; state.searchText = '';
   try { localStorage.setItem('bv.last', p); } catch { /* sin localStorage */ }
@@ -185,6 +191,7 @@ function renderMain(): void {
 
   const center = state.view === 'commit' && state.commit ? renderCommit(state.commit)
     : state.view === 'search' && state.search ? renderSearch(state.search)
+    : state.view === 'env' && state.env ? renderEnv(state.env)
     : state.view === 'diff' && state.diff ? renderDiff(state.diff) : renderGraph(g);
   const body = h('div', { class: 'body' }, center, renderPanel(s));
   // Conserva la posición de scroll de las listas al volver a pintar (refrescos, cambio de vista).
@@ -307,13 +314,14 @@ function changesTab(s: RepoStatus): Kid[] {
 function renderPanel(s: RepoStatus): HTMLElement {
   const total = s.staged.length + s.unstaged.length + s.untracked.length + s.conflicts.length;
   const tab = (id: AppState['tab'], label: string): HTMLElement =>
-    h('button', { class: 'tab' + (state.tab === id ? ' on' : ''), onclick: () => { state.tab = id; state.scrolls['.changes'] = 0; renderMain(); } }, label);
-  const content = state.tab === 'branches' ? branchesTab(s) : state.tab === 'stash' ? stashTab(s) : changesTab(s);
+    h('button', { class: 'tab' + (state.tab === id ? ' on' : ''), onclick: () => { state.tab = id; state.scrolls['.changes'] = 0; if (id === 'env') void loadEnvFiles(); renderMain(); } }, label);
+  const content = state.tab === 'branches' ? branchesTab(s) : state.tab === 'stash' ? stashTab(s) : state.tab === 'env' ? envTab() : changesTab(s);
   return h('div', { class: 'changes' },
     h('div', { class: 'tabs' },
       tab('changes', total ? `Cambios (${total})` : 'Cambios'),
       tab('branches', `Ramas (${state.branches.filter((b) => b.kind === 'local').length})`),
-      tab('stash', state.stashes.length ? `Stash (${state.stashes.length})` : 'Stash')),
+      tab('stash', state.stashes.length ? `Stash (${state.stashes.length})` : 'Stash'),
+      tab('env', state.envFiles?.length ? `Env (${state.envFiles.length})` : 'Env')),
     content);
 }
 
@@ -328,6 +336,93 @@ function mergeBanner(s: RepoStatus): HTMLElement | null {
     h('button', {
       onclick: () => { if (confirm('¿Abortar el merge? Se descartan los cambios que trajo.')) void act('Abortar merge', 'merge-abort', null); },
     }, 'Abortar merge'));
+}
+
+// ---------- Env ----------
+const envDirty = (): boolean => !!state.env && !state.env.loading && !state.env.error && state.env.content !== state.env.original;
+const confirmDiscardEnv = (): boolean => !envDirty() || confirm(`Hay cambios sin guardar en ${state.env!.file}.\n¿Descartarlos?`);
+
+async function loadEnvFiles(): Promise<void> {
+  const p = state.current;
+  if (!p) return;
+  try {
+    const r = await api<{ files: EnvFile[] }>('/api/env-files?' + qs({ path: p }));
+    if (state.current !== p) return;
+    state.envFiles = r.files;
+  } catch (e) { alert('No se pudieron listar los .env:\n' + errMsg(e)); state.envFiles = []; }
+  if (state.tab === 'env') renderMain();
+}
+
+async function openEnv(file: string): Promise<void> {
+  if (!confirmDiscardEnv()) return;
+  state.view = 'env'; state.env = { file, original: '', content: '', ignored: true, loading: true };
+  renderMain();
+  try {
+    const r = await api<EnvContent>('/api/env?' + qs({ path: cur(), file }));
+    state.env = { file: r.file, original: r.content, content: r.content, ignored: r.ignored };
+  } catch (e) { state.env = { file, original: '', content: '', ignored: true, error: errMsg(e) }; }
+  if (state.view === 'env') renderMain();
+}
+
+async function saveEnv(): Promise<void> {
+  const e = state.env;
+  if (!e || state.busy) return;
+  state.busy = true;
+  try {
+    const r = await api<EnvContent>('/api/env-save', { method: 'POST', body: { path: cur(), file: e.file, content: e.content } });
+    state.env = { file: r.file, original: r.content, content: r.content, ignored: r.ignored };
+    void loadEnvFiles();
+  } catch (err) { alert('Guardar falló:\n' + errMsg(err)); }
+  state.busy = false;
+  renderMain();
+}
+
+async function createEnv(): Promise<void> {
+  const name = state.newEnv.trim();
+  if (!name) return;
+  if (!confirmDiscardEnv()) return;
+  if (state.envFiles?.some((f) => f.file === name)) { state.newEnv = ''; await openEnv(name); return; }
+  state.newEnv = '';
+  state.view = 'env'; state.env = { file: name, original: '', content: '', ignored: true };
+  renderMain();
+}
+
+function envTab(): HTMLElement {
+  const files = state.envFiles;
+  const input = h('input', {
+    type: 'text', id: 'new-env', placeholder: 'Nuevo archivo (.env.local)', spellcheck: false,
+    oninput: (e: Event) => { state.newEnv = (e.target as HTMLInputElement).value; },
+    onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') void createEnv(); },
+  });
+  input.value = state.newEnv;
+  return h('div', { class: 'tabbody' },
+    h('div', { class: 'inline' }, input, h('button', { class: 'primary', onclick: () => void createEnv() }, 'Crear')),
+    files === null ? h('div', { class: 'clean' }, 'Cargando…')
+      : files.length ? files.map((f) => h('div', { class: 'brow', title: f.ignored ? 'Ignorado por git' : '⚠ git NO lo ignora: podrías subirlo por accidente' },
+          h('div', { class: 'bmain clickable', onclick: () => void openEnv(f.file) },
+            h('span', { class: 'bname mono' }, f.file),
+            f.ignored ? null : h('span', { class: 'ind err' }, 'no ignorado'))))
+      : h('div', { class: 'clean' }, 'No hay archivos .env en este repo'));
+}
+
+function renderEnv(e: EnvEdit): HTMLElement {
+  const dirty = envDirty();
+  const ta = h('textarea', {
+    id: 'env-text', class: 'mono env-text', spellcheck: false, wrap: 'off', disabled: !!e.loading || !!e.error,
+    oninput: (ev: Event) => { e.content = (ev.target as HTMLTextAreaElement).value; },
+    onkeydown: (ev: KeyboardEvent) => { if (ev.key === 's' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); ev.stopPropagation(); void saveEnv(); } },
+  });
+  ta.value = e.content;
+  return h('div', { class: 'graph-wrap' },
+    h('div', { class: 'diff-head' },
+      h('button', { onclick: backToGraph, title: 'Volver al grafo (Esc)' }, '← Grafo'),
+      h('strong', { class: 'mono' }, e.file),
+      e.original === '' && !e.loading && !e.error && !dirty ? h('span', { class: 'pill' }, 'nuevo') : null,
+      e.ignored ? h('span', { class: 'pill' }, 'ignorado por git') : h('span', { class: 'pill up', title: 'Añádelo a .gitignore para no subir secretos' }, '⚠ git no lo ignora'),
+      h('span', { class: 'spacer' }),
+      dirty ? h('button', { onclick: () => { e.content = e.original; renderMain(); } }, 'Descartar') : null,
+      h('button', { class: 'primary', disabled: !dirty && e.original !== '' || !!e.loading || !!e.error, onclick: () => void saveEnv(), title: 'Guardar (Ctrl+S)' }, dirty ? 'Guardar' : 'Guardado')),
+    e.error ? h('div', { class: 'clean' }, '⚠ ' + e.error) : e.loading ? h('div', { class: 'clean' }, 'Cargando…') : ta);
 }
 
 // ---------- Rebase ----------
@@ -482,6 +577,7 @@ function renderDiff(d: DiffState): HTMLElement {
 
 // ---------- Detalle de commit ----------
 function backToGraph(): void {
+  if (state.view === 'env') { if (!confirmDiscardEnv()) return; state.env = null; }
   if (state.view === 'commit' && state.commit?.from === 'search' && state.search) { state.view = 'search'; state.commit = null; renderMain(); return; }
   state.view = 'graph'; state.diff = null; state.commit = null; state.search = null; renderMain();
 }
@@ -786,14 +882,14 @@ document.addEventListener('keydown', (e) => {
   }
   const t = e.target;
   if ((t instanceof HTMLInputElement && !['checkbox', 'button'].includes(t.type)) || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return;
-  const tabs = ['changes', 'branches', 'stash'] as const;
+  const tabs = ['changes', 'branches', 'stash', 'env'] as const;
   switch (e.key) {
     case '/': e.preventDefault(); if (!state.board) document.getElementById('commit-search')?.focus(); break;
     case 'r': void refreshAll(); break;
     case 'f': if (state.current && !state.board) void doFetch(); break;
     case 'b': toggleBoard(); break;
     case 'g': if (!state.board && state.view !== 'graph') backToGraph(); break;
-    case '1': case '2': case '3': if (!state.board) { state.tab = tabs[Number(e.key) - 1]!; state.scrolls['.changes'] = 0; renderMain(); } break;
+    case '1': case '2': case '3': case '4': if (!state.board) { state.tab = tabs[Number(e.key) - 1]!; state.scrolls['.changes'] = 0; if (state.tab === 'env') void loadEnvFiles(); renderMain(); } break;
     case '[': moveRepo(-1); break;
     case ']': moveRepo(1); break;
     case '?': helpDlg.showModal(); break;

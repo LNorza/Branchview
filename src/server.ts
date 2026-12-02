@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as config from './lib/config';
 import * as G from './lib/git';
+import * as E from './lib/env';
 import { checkForUpdate, repoFromUrl } from './lib/update';
 import type { UpdateResult } from './lib/update';
 import type { AddressInfo } from 'node:net';
@@ -138,6 +139,12 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   if (m === 'GET' && p === '/api/commit-detail') return send(res, 200, await G.commitDetail(requireRepo(q('path')), q('hash')));
   if (m === 'GET' && p === '/api/commit-diff') {
     return send(res, 200, await G.commitFileDiff(requireRepo(q('path')), q('hash'), String(q('file') ?? ''), q('orig') ?? undefined));
+  }
+  if (m === 'GET' && p === '/api/env-files') return send(res, 200, { files: await E.listEnv(requireRepo(q('path'))) });
+  if (m === 'GET' && p === '/api/env') return send(res, 200, await E.readEnv(requireRepo(q('path')), q('file')));
+  if (m === 'POST' && p === '/api/env-save') {
+    const body = await readBody(req);
+    return send(res, 200, await E.writeEnv(requireRepo(body.path), body.file, body.content));
   }
   if (m === 'GET' && p === '/api/update') return send(res, 200, await updateInfo());
   if (m === 'GET' && p === '/api/settings') return send(res, 200, { checkUpdates: cfg.checkUpdates } satisfies Settings);

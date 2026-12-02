@@ -4,7 +4,7 @@ Un panel local y ligero para ver el estado de tus repositorios git desde el nave
 
 - Sin dependencias en ejecución: solo **Node.js ≥ 18** y `git`. El código está en **TypeScript** (`typescript` es solo una herramienta de desarrollo).
 - Corre en tu máquina, no manda nada a terceros.
-- Solo escribe cuando tú pulsas un botón: preparar/quitar archivos, commit, push, pull (*fast-forward* o `--rebase`), fetch, ramas, merge, rebase y stash. El rebase reescribe tus commits locales, así que siempre pide confirmación y exige el árbol limpio; no hay `reset --hard`.
+- Solo escribe cuando tú pulsas un botón: preparar/quitar archivos, commit, push, pull (*fast-forward* o `--rebase`), fetch, ramas, merge, rebase, stash y edición de archivos `.env`. El rebase reescribe tus commits locales, así que siempre pide confirmación y exige el árbol limpio; no hay `reset --hard`.
 
 ## ¿Por qué existe?
 
@@ -59,6 +59,7 @@ Opciones: `-p, --port <n>`, `-o, --open`, `-v, --version`, `-h, --help`.
 8. **Merge con conflictos:** queda un aviso arriba con **Abortar merge**. Resuelve los archivos en tu editor, márcalos como resueltos (**+**) y haz **Commit del merge** (el mensaje ya viene propuesto).
    **Rebase:** en la pestaña **Ramas**, **Rebase** sobre otra rama (pide confirmación y exige no tener cambios sin commitear). Si hay conflictos queda un aviso con **Continuar rebase**, **Omitir commit** y **Abortar rebase**: resuelve en tu editor, marca con **+** y continúa. Tras un rebase de commits ya subidos, el push requerirá force (la app no lo hace por ti).
 9. **Stash** (pestaña): guarda tus cambios con mensaje (opcionalmente los archivos sin seguimiento), y luego **Aplicar** (conserva el stash), **Pop** (lo elimina) o **×**; **Vaciar** elimina todos (con confirmación). Clic en un stash para ver qué contiene.
+    **Env** (pestaña): lista los `.env*` del repo (raíz y subcarpetas), los abre en un editor de texto y guarda con **Guardar** / `Ctrl+S`; también crea archivos nuevos. Marca los que git **no** ignora para que no subas secretos. Solo edita archivos llamados `.env`/`.env.*` dentro del repo (sin symlinks), guarda de forma atómica conservando permisos, y no hace copias de respaldo en el repo (un `.env.bak` podría acabar en un commit).
 10. **Búsqueda de commits:** escribe en el cuadro de arriba (o pulsa `/`) y Enter. Busca por mensaje, autor o hash en todas las ramas, remotas y tags (sin distinguir mayúsculas, texto literal). Clic en un resultado para ver su detalle.
 11. **Tablero** (▦ o `b`): todos tus repos en una tabla con rama, cambios, `↑` y `↓`, y botones **Fetch / Pull / Push** por fila; **Fetch todos** y filtro «solo con pendientes».
 12. **Refresco automático:** cada 5 s revisa tus repos y recarga el abierto solo si algo cambió (también lo que edites fuera del panel). Se puede apagar con **Auto**; no actúa si la pestaña está oculta ni mientras operas. El cuadro de arriba del listado filtra repos por nombre o rama.

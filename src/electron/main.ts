@@ -1,14 +1,21 @@
 // App de escritorio: arranca el mismo servidor local dentro del proceso y lo muestra en una ventana.
 import { app, BrowserWindow, dialog, Menu, nativeTheme, session, shell } from 'electron';
 import type { MenuItemConstructorOptions } from 'electron';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import path from 'node:path';
 
-// Las apps lanzadas desde el menú (macOS/Linux) no heredan el PATH de la terminal: sin esto no se ve git de Homebrew, etc.
+// Las apps lanzadas desde el menú (macOS/Linux) no heredan el PATH de la terminal: sin esto no se ven node/npm/pnpm (nvm, volta…), git de Homebrew, etc.
 if (process.platform !== 'win32') {
   const cur = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
-  const extra = ['/usr/local/bin', '/opt/homebrew/bin', '/opt/local/bin', '/usr/bin', '/bin'].filter((d) => !cur.includes(d));
-  process.env.PATH = [...cur, ...extra].join(path.delimiter);
+  let fromShell: string[] = [];
+  try {
+    // Shell interactivo y de login: es donde nvm y similares se inicializan. Los marcadores aíslan el PATH del ruido que imprima el rc.
+    const out = execFileSync(process.env.SHELL || '/bin/sh', ['-ilc', 'printf "__BV__%s__BV__" "$PATH"'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
+    const m = /__BV__(.*?)__BV__/s.exec(out);
+    if (m?.[1]) fromShell = m[1].split(path.delimiter).filter(Boolean);
+  } catch { /* sin shell usable: se queda con los directorios fijos */ }
+  const extra = [...fromShell, '/usr/local/bin', '/opt/homebrew/bin', '/opt/local/bin', '/usr/bin', '/bin'];
+  process.env.PATH = [...new Set([...cur, ...extra])].join(path.delimiter);
 }
 
 const PREFERRED_PORT = 47577; // fijo para que localStorage (último repo, auto-refresco) persista entre sesiones

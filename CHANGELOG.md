@@ -1,5 +1,12 @@
 # Cambios
 
+## 0.3.0
+
+- **Rebase y Pull --rebase:** en la pestaña Ramas, **Rebase** sobre otra rama; junto a Pull, **Pull --rebase**. Piden confirmación y exigen el árbol limpio. Si hay conflictos queda un aviso con **Continuar rebase**, **Omitir commit** y **Abortar rebase**. Tras rebasar commits ya subidos, el push requiere force (la app no lo hace).
+- **Editor de `.env`:** pestaña **Env** para listar, editar y crear archivos `.env*` del repo, con aviso si git no los ignora. Guarda de forma atómica y solo acepta archivos `.env*` dentro del repo.
+- **Run:** pestaña **Run** para ejecutar el proyecto (p. ej. `npm run dev`), ver sus logs en vivo y **Detener** (con sus procesos hijos), **Reiniciar** o limpiar. Los procesos se cierran al salir de la app.
+- **Corregido:** `npm start` y `npm run dev` no arrancaban el servidor (ejecutaban `dist/server.js` en lugar de `dist/cli.js`).
+
 ## 0.2.0
 
 - **Aviso de versión nueva:** al abrir (y cada 6 h) la app consulta en GitHub si hay una release más reciente y lo muestra en la barra lateral, con un botón para abrir la página de descarga. No descarga ni instala nada. Se desactiva desde la ayuda (`?`) o con `BRANCHVIEW_NO_UPDATE_CHECK=1`.

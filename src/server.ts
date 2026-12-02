@@ -72,13 +72,18 @@ async function updateInfo(): Promise<UpdateInfo> {
 }
 
 type Action = (repo: string, body: Body) => Promise<object | void>;
-/** Acciones de ramas, merge y stash: POST con { path, ... }. */
+/** Acciones de ramas, merge, rebase y stash: POST con { path, ... }. */
 const WRITE_ACTIONS = new Map<string, Action>([
   ['/api/branch-create', (r, b) => G.createBranch(r, b.name)],
   ['/api/branch-switch', (r, b) => G.switchBranch(r, b.name)],
   ['/api/branch-delete', (r, b) => G.deleteBranch(r, b.name, b.force === true)],
   ['/api/merge', (r, b) => G.mergeBranch(r, b.name)],
   ['/api/merge-abort', (r) => G.mergeAbort(r)],
+  ['/api/rebase', (r, b) => G.rebaseBranch(r, b.name)],
+  ['/api/pull-rebase', (r) => G.pullRebase(r)],
+  ['/api/rebase-continue', (r) => G.rebaseContinue(r)],
+  ['/api/rebase-skip', (r) => G.rebaseSkip(r)],
+  ['/api/rebase-abort', (r) => G.rebaseAbort(r)],
   ['/api/stash-push', (r, b) => G.stashPush(r, b.message, b.untracked === true)],
   ['/api/stash-apply', (r, b) => G.stashApply(r, b.hash, false)],
   ['/api/stash-pop', (r, b) => G.stashApply(r, b.hash, true)],

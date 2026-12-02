@@ -1,4 +1,4 @@
-import type { Branch, CommitDetail, CommitFile, DiffKind, DiffResult, FileChange, GraphData, RepoEntry, RepoStatus, ScanResult, MergeResult, SearchHit, Settings, Stash, UpdateInfo } from '../src/types';
+import type { Branch, CommitDetail, CommitFile, DiffKind, DiffResult, FileChange, GraphData, RepoEntry, RepoStatus, ScanResult, MergeResult, RebaseResult, SearchHit, Settings, Stash, UpdateInfo } from '../src/types';
 
 interface PatchState extends Partial<DiffResult> { loading?: boolean; error?: string }
 interface DiffState extends PatchState { file: string; kind: DiffKind }
@@ -179,6 +179,7 @@ function renderMain(): void {
     searchBox(),
     h('button', { id: 'btn-fetch', onclick: () => void doFetch(), title: 'git fetch --all --prune: actualiza lo que sabemos del remoto' }, 'Fetch'),
     h('button', { onclick: () => void act('Pull', 'pull', null, 'Pull…'), disabled: !s.hasUpstream, title: s.hasUpstream ? 'git pull --ff-only: solo avanza si no hay divergencia' : 'La rama no tiene upstream' }, s.behind ? `Pull ↓${s.behind}` : 'Pull'),
+    h('button', { onclick: () => void pullRebase(s), disabled: !s.hasUpstream || s.rebasing || s.merging, title: s.hasUpstream ? 'git pull --rebase: reaplica tus commits locales sobre el upstream (reescribe tus commits sin subir)' : 'La rama no tiene upstream' }, 'Pull --rebase'),
     h('button', { onclick: () => void act('Push', 'push', null, 'Push…'), disabled: s.hasUpstream && !s.ahead, title: s.hasUpstream ? 'git push' : 'Publica la rama y configura su upstream' }, s.ahead ? `Push ↑${s.ahead}` : 'Push'),
     h('button', { onclick: () => void refreshAll(), title: 'Releer estado local' }, '⟳'));
 
@@ -188,7 +189,7 @@ function renderMain(): void {
   const body = h('div', { class: 'body' }, center, renderPanel(s));
   // Conserva la posición de scroll de las listas al volver a pintar (refrescos, cambio de vista).
   for (const sel of KEEP_SCROLL) { const old = document.querySelector(sel); if (old) state.scrolls[sel] = old.scrollTop; }
-  const banner = mergeBanner(s);
+  const banner = mergeBanner(s) ?? rebaseBanner(s);
   paint(head, ...(banner ? [banner] : []), body);
   for (const sel of KEEP_SCROLL) { const el = document.querySelector(sel); if (el) el.scrollTop = state.scrolls[sel] ?? 0; }
 }
@@ -329,6 +330,36 @@ function mergeBanner(s: RepoStatus): HTMLElement | null {
     }, 'Abortar merge'));
 }
 
+// ---------- Rebase ----------
+function rebaseBanner(s: RepoStatus): HTMLElement | null {
+  if (!s.rebasing) return null;
+  const n = s.conflicts.length;
+  return h('div', { class: 'banner' },
+    h('span', null, n
+      ? `⚠ Rebase en curso: ${n} archivo(s) con conflicto. Resuélvelos en tu editor, márcalos como resueltos (+) y pulsa Continuar.`
+      : 'Rebase en curso sin conflictos pendientes: pulsa Continuar.'),
+    h('button', { disabled: n > 0, onclick: () => void rebaseStep('Continuar rebase', 'rebase-continue') }, 'Continuar rebase'),
+    h('button', { onclick: () => void rebaseStep('Omitir commit', 'rebase-skip'), title: 'Descarta el commit que está aplicando' }, 'Omitir commit'),
+    h('button', {
+      onclick: () => { if (confirm('¿Abortar el rebase? Vuelves al estado previo.')) void act('Abortar rebase', 'rebase-abort', null); },
+    }, 'Abortar rebase'));
+}
+
+async function rebaseStep(label: string, action: string, body: object | null = null): Promise<void> {
+  const r = await act<RebaseResult>(label, action, body);
+  if (r?.conflicts) alert('El rebase se detuvo por conflictos.\nResuélvelos, márcalos como resueltos (+) y pulsa Continuar (o aborta el rebase).');
+}
+
+async function rebaseOnto(b: Branch, s: RepoStatus): Promise<void> {
+  if (!confirm(`¿Rebasar "${s.branch}" sobre "${b.name}"?\nSe reescriben los commits de "${s.branch}"; si ya los subiste, el siguiente push requerirá force.`)) return;
+  await rebaseStep('Rebase', 'rebase', { name: b.name });
+}
+
+async function pullRebase(s: RepoStatus): Promise<void> {
+  if (!confirm(`¿Pull --rebase de "${s.upstream}"?${s.ahead ? `\nTus ${s.ahead} commit(s) sin subir se reaplican encima.` : ''}`)) return;
+  await rebaseStep('Pull --rebase', 'pull-rebase');
+}
+
 // ---------- Ramas ----------
 async function mergeInto(b: Branch, s: RepoStatus): Promise<void> {
   if (!confirm(`¿Fusionar "${b.name}" en "${s.branch}"?`)) return;
@@ -360,7 +391,8 @@ function branchRow(b: Branch, s: RepoStatus): HTMLElement {
     h('div', { class: 'bsub' }, b.subject),
     b.current ? null : h('div', { class: 'bact' },
       h('button', { class: 'mini', onclick: () => void act('Cambiar de rama', 'branch-switch', { name: b.name }), title: b.kind === 'remote' ? 'Crea una rama local que siga a esta' : 'git switch' }, 'Cambiar'),
-      h('button', { class: 'mini', onclick: () => void mergeInto(b, s), disabled: s.merging, title: `Fusionar ${b.name} en ${s.branch}` }, 'Fusionar'),
+      h('button', { class: 'mini', onclick: () => void mergeInto(b, s), disabled: s.merging || s.rebasing, title: `Fusionar ${b.name} en ${s.branch}` }, 'Fusionar'),
+      h('button', { class: 'mini', onclick: () => void rebaseOnto(b, s), disabled: s.merging || s.rebasing, title: `Rebasar ${s.branch} sobre ${b.name}` }, 'Rebase'),
       b.kind === 'local' ? h('button', { class: 'mini', onclick: () => void deleteBranch(b), title: 'Eliminar rama local' }, '×') : null));
 }
 

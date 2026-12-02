@@ -266,3 +266,67 @@ test('el fingerprint del estado cambia con cualquier modificación', async () =>
   const c = (await G.summary(d)).version; assert.notStrictEqual(c, b);
   await G.stageAll(d); assert.notStrictEqual((await G.summary(d)).version, c);
 });
+
+test('rebase: limpio, con conflictos (continuar / abortar) y validaciones', async () => {
+  const d = newRepo();
+  write(d, 'a.txt', 'base\n'); await G.stageAll(d); await G.commit(d, 'base');
+  run(d, 'switch', '-q', '-c', 'x');
+  write(d, 'a.txt', 'de x\n'); await G.stageAll(d); await G.commit(d, 'x cambia a');
+  run(d, 'switch', '-q', 'main');
+  write(d, 'b.txt', 'b\n'); await G.stageAll(d); await G.commit(d, 'main agrega b');
+  run(d, 'switch', '-q', 'x');
+
+  write(d, 'sucio.txt', '1'); await G.stage(d, ['sucio.txt']);
+  await assert.rejects(G.rebaseBranch(d, 'main'), /sin commitear/);
+  await G.unstageAll(d); fs.unlinkSync(path.join(d, 'sucio.txt'));
+  await assert.rejects(G.rebaseBranch(d, 'x'), /sí misma/);
+  await assert.rejects(G.rebaseBranch(d, 'nada'), /no existe/);
+  await assert.rejects(G.rebaseContinue(d), /No hay ningún rebase/);
+
+  const r = await G.rebaseBranch(d, 'main'); // sin conflicto
+  assert.ok(r.ok && !r.conflicts);
+  assert.strictEqual(run(d, 'log', '--format=%s', '-2'), 'x cambia a\nmain agrega b');
+
+  // con conflicto
+  run(d, 'switch', '-q', 'main');
+  write(d, 'a.txt', 'de main\n'); await G.stageAll(d); await G.commit(d, 'main cambia a');
+  run(d, 'switch', '-q', 'x');
+  const c = await G.rebaseBranch(d, 'main');
+  assert.ok(c.conflicts);
+  let s = await G.status(d);
+  assert.ok(s.rebasing); assert.strictEqual(s.conflicts.length, 1);
+  await assert.rejects(G.commit(d, 'x'), /rebase en curso/);
+  await assert.rejects(G.rebaseBranch(d, 'main'), /rebase en curso/);
+  await assert.rejects(G.rebaseContinue(d), /conflictos sin resolver/);
+
+  write(d, 'a.txt', 'resuelto\n'); await G.stage(d, ['a.txt']);
+  const k = await G.rebaseContinue(d);
+  assert.ok(!k.conflicts);
+  s = await G.status(d);
+  assert.ok(!s.rebasing);
+  assert.strictEqual(run(d, 'log', '-1', '--format=%s'), 'x cambia a');
+
+  // abortar
+  run(d, 'reset', '-q', '--hard', 'HEAD~1'); // x vuelve a estar sobre main sin su commit
+  run(d, 'switch', '-q', '-c', 'y', 'HEAD~1');
+  write(d, 'a.txt', 'y\n'); await G.stageAll(d); await G.commit(d, 'y cambia a');
+  assert.ok((await G.rebaseBranch(d, 'main')).conflicts);
+  await G.rebaseAbort(d);
+  assert.ok(!(await G.status(d)).rebasing);
+  assert.strictEqual(run(d, 'log', '-1', '--format=%s'), 'y cambia a');
+});
+
+test('pull --rebase reaplica commits locales sobre el upstream', async () => {
+  const origin = tmp(); run(origin, 'init', '-q', '--bare', '-b', 'main');
+  const a = tmp(); run(a, 'clone', '-q', origin, '.');
+  write(a, 'f.txt', '1\n'); await G.stageAll(a); await G.commit(a, 'uno'); run(a, 'push', '-q', '-u', 'origin', 'main');
+  const b = tmp(); run(b, 'clone', '-q', origin, '.');
+  write(b, 'g.txt', 'g\n'); await G.stageAll(b); await G.commit(b, 'remoto'); run(b, 'push', '-q');
+  write(a, 'h.txt', 'h\n'); await G.stageAll(a); await G.commit(a, 'local');
+  await G.fetchAll(a);
+  await assert.rejects(G.pull(a), /Pull --rebase/); // divergieron
+  const r = await G.pullRebase(a);
+  assert.ok(r.ok && !r.conflicts);
+  assert.strictEqual(run(a, 'log', '--format=%s', '-3'), 'local\nremoto\nuno');
+  assert.strictEqual((await G.status(a)).behind, 0);
+});

@@ -16,6 +16,8 @@ export interface RepoStatus {
   /** Hay un merge sin terminar (conflictos o a la espera del commit). */
   merging: boolean;
   mergeMessage: string | null;
+  /** Hay un rebase sin terminar (conflictos o a la espera de continuar). */
+  rebasing: boolean;
   /** Cambia cuando cambia algo del estado (archivos, rama, commits): sirve para refrescar solo si hace falta. */
   fingerprint: string;
 }
@@ -92,6 +94,8 @@ export interface Branch {
 export interface Stash { hash: string; message: string; time: number }
 
 export interface MergeResult { ok: true; conflicts: boolean; message: string }
+
+export interface RebaseResult { ok: true; conflicts: boolean; message: string }
 
 export interface SearchHit { hash: string; author: string; time: number; subject: string; refs: Ref[] }
 

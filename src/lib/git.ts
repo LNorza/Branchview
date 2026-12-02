@@ -1,12 +1,12 @@
-// Lectura: status, graph, diff, ramas, stash. Escritura (solo acciones explícitas del usuario): fetch, stage/unstage, commit, push, pull (solo fast-forward),
-// ramas (crear/cambiar/borrar), merge y stash.
+// Lectura: status, graph, diff, ramas, stash. Escritura (solo acciones explícitas del usuario): fetch, stage/unstage, commit, push, pull (fast-forward o --rebase),
+// ramas (crear/cambiar/borrar), merge, rebase y stash.
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { layout } from './graph';
-import type { Branch, Commit, CommitDetail, CommitFile, DiffKind, DiffResult, GraphData, MergeResult, Ref, RepoStatus, RepoSummary, SearchHit, Stash } from '../types';
+import type { Branch, Commit, CommitDetail, CommitFile, DiffKind, DiffResult, GraphData, MergeResult, RebaseResult, Ref, RepoStatus, RepoSummary, SearchHit, Stash } from '../types';
 
 const ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' };
 
@@ -77,7 +77,7 @@ export async function status(repo: string): Promise<RepoStatus> {
   const out = await git(repo, ['status', '--porcelain=v2', '--branch', '-z']);
   const s: RepoStatus = {
     branch: null, oid: null, upstream: null, hasUpstream: false, ahead: 0, behind: 0,
-    staged: [], unstaged: [], untracked: [], conflicts: [], merging: false, mergeMessage: null,
+    staged: [], unstaged: [], untracked: [], conflicts: [], merging: false, mergeMessage: null, rebasing: false,
     fingerprint: '',
   };
   const add = (xy: string, file: string, orig?: string): void => {
@@ -120,6 +120,7 @@ export async function status(repo: string): Promise<RepoStatus> {
       s.mergeMessage = fs.readFileSync(await gitPath(repo, 'MERGE_MSG'), 'utf8').split('\n').filter((l) => !l.startsWith('#')).join('\n').trim() || null;
     } catch { /* sin mensaje */ }
   }
+  s.rebasing = fs.existsSync(await gitPath(repo, 'rebase-merge')) || fs.existsSync(await gitPath(repo, 'rebase-apply'));
   return s;
 }
 
@@ -323,6 +324,7 @@ export async function commit(repo: string, rawMessage: unknown): Promise<string>
   const message = String(rawMessage ?? '').trim();
   if (!message) throw new Error('El mensaje del commit no puede estar vacío');
   const merging = fs.existsSync(await gitPath(repo, 'MERGE_HEAD')); // un merge se puede cerrar aunque no haya diferencias
+  if ((await status(repo)).rebasing) throw new Error('Hay un rebase en curso: resuelve los conflictos, márcalos (+) y pulsa Continuar rebase');
   if (!merging && !(await git(repo, ['diff', '--cached', '--name-only'])).trim()) throw new Error('No hay cambios preparados (staged)');
   if (merging && (await status(repo)).conflicts.length) throw new Error('Aún hay conflictos sin resolver');
   await git(repo, ['commit', '-m', message], { timeout: 120000 });
@@ -347,9 +349,68 @@ export async function pull(repo: string): Promise<void> {
   try {
     await git(repo, ['pull', '--ff-only'], { timeout: 120000 });
   } catch (e) {
-    if (e instanceof Error && /fast-forward/i.test(e.message)) e.message += '\n\nLas ramas divergieron: resuélvelo con merge/rebase desde la terminal.';
+    if (e instanceof Error && /fast-forward/i.test(e.message)) e.message += '\n\nLas ramas divergieron: resuélvelo con Pull --rebase o con merge.';
     throw e;
   }
+}
+
+// ---------- Rebase ----------
+// Reescribe los commits locales: solo con árbol limpio y tras confirmación en la UI. Nunca interactivo (sin editor).
+const NO_EDITOR = ['-c', 'core.editor=true', '-c', 'sequence.editor=true'];
+
+async function requireCleanForRebase(repo: string): Promise<RepoStatus> {
+  const s = await status(repo);
+  if (s.rebasing) throw new Error('Ya hay un rebase en curso: termínalo o abórtalo primero');
+  if (s.merging) throw new Error('Hay un merge en curso: termínalo o abórtalo primero');
+  if (!s.branch || s.branch === '(detached)') throw new Error('No estás en una rama (HEAD suelto)');
+  if (s.staged.length || s.unstaged.length || s.conflicts.length) throw new Error('Hay cambios sin commitear: haz commit o stash antes del rebase');
+  return s;
+}
+
+/** Ejecuta un comando de rebase; si queda a medias por conflictos no es un error. */
+async function runRebase(repo: string, args: string[]): Promise<RebaseResult> {
+  try {
+    const message = (await git(repo, [...NO_EDITOR, ...args], { timeout: 120000 })).trim();
+    return { ok: true, conflicts: false, message };
+  } catch (e) {
+    if ((await status(repo)).rebasing) return { ok: true, conflicts: true, message: e instanceof Error ? e.message : '' };
+    throw e;
+  }
+}
+
+/** Rebasa la rama actual sobre `name` (local o remota). */
+export async function rebaseBranch(repo: string, rawName: unknown): Promise<RebaseResult> {
+  const ref = await existingRef(repo, rawName, 'any');
+  const s = await requireCleanForRebase(repo);
+  if (s.branch === ref.name) throw new Error('No puedes rebasar una rama sobre sí misma');
+  return runRebase(repo, ['rebase', ref.name]);
+}
+
+/** `git pull --rebase`: reaplica tus commits locales encima de lo que hay en el upstream. */
+export async function pullRebase(repo: string): Promise<RebaseResult> {
+  const s = await requireCleanForRebase(repo);
+  if (!s.hasUpstream) throw new Error('La rama no tiene upstream: nada que bajar');
+  return runRebase(repo, ['pull', '--rebase']);
+}
+
+async function requireRebasing(repo: string): Promise<void> {
+  if (!(await status(repo)).rebasing) throw new Error('No hay ningún rebase en curso');
+}
+
+export async function rebaseContinue(repo: string): Promise<RebaseResult> {
+  await requireRebasing(repo);
+  if ((await status(repo)).conflicts.length) throw new Error('Aún hay conflictos sin resolver');
+  return runRebase(repo, ['rebase', '--continue']);
+}
+
+export async function rebaseSkip(repo: string): Promise<RebaseResult> {
+  await requireRebasing(repo);
+  return runRebase(repo, ['rebase', '--skip']);
+}
+
+export async function rebaseAbort(repo: string): Promise<void> {
+  await requireRebasing(repo);
+  await git(repo, ['rebase', '--abort']);
 }
 
 // ---------- Ramas ----------

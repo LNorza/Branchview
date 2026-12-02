@@ -4,7 +4,7 @@ Un panel local y ligero para ver el estado de tus repositorios git desde el nave
 
 - Sin dependencias en ejecución: solo **Node.js ≥ 18** y `git`. El código está en **TypeScript** (`typescript` es solo una herramienta de desarrollo).
 - Corre en tu máquina, no manda nada a terceros.
-- Solo escribe cuando tú pulsas un botón: preparar/quitar archivos, commit, push, pull (solo *fast-forward*), fetch, ramas, merge y stash. No reescribe historia (sin rebase ni `reset --hard`).
+- Solo escribe cuando tú pulsas un botón: preparar/quitar archivos, commit, push, pull (*fast-forward* o `--rebase`), fetch, ramas, merge, rebase y stash. El rebase reescribe tus commits locales, así que siempre pide confirmación y exige el árbol limpio; no hay `reset --hard`.
 
 ## ¿Por qué existe?
 
@@ -53,10 +53,11 @@ Opciones: `-p, --port <n>`, `-o, --open`, `-v, --version`, `-h, --help`.
 2. Elige un repo en la lista: a la izquierda verás el grafo y a la derecha los cambios pendientes. Haz clic en un archivo para ver su diff.
 3. Pulsa **Fetch** para actualizar lo que se sabe del remoto (`git fetch --all --prune`) y que los indicadores `↑`/`↓` sean reales. No toca tu código local.
 4. **Preparar y commitear:** pasa el cursor sobre un archivo y pulsa **+** (stage) o **−** (unstage); cada sección tiene un botón para hacerlo con todos. Escribe el mensaje y pulsa **Commit** (o `Ctrl+Enter`). Solo se commitea lo preparado.
-5. **Push / Pull:** *Push* sube la rama (si no tiene upstream, la publica con `git push -u origin HEAD`). *Pull* usa `git pull --ff-only`: solo avanza si no hay divergencia; si las ramas divergieron te avisa; entonces fusiona desde la pestaña **Ramas** o haz rebase en la terminal.
+5. **Push / Pull:** *Push* sube la rama (si no tiene upstream, la publica con `git push -u origin HEAD`). *Pull* usa `git pull --ff-only`: solo avanza si no hay divergencia; si las ramas divergieron te avisa; entonces usa **Pull --rebase** (reaplica tus commits encima del remoto) o fusiona desde la pestaña **Ramas**.
 6. **Detalle de commit:** haz clic en un commit del grafo para ver su mensaje completo, autor, fecha, padres y los archivos que tocó; al elegir un archivo ves su diff dentro de ese commit. Vuelves con **← Grafo** o `Esc`. En merges se compara contra el primer padre.
 7. **Ramas** (pestaña del panel derecho): crea una rama desde la actual, cambia de rama (una remota crea su rama local con seguimiento), **fusiona** otra rama en la actual con confirmación y elimina ramas locales (`git branch -d`; si tiene commits sin fusionar te lo advierte antes de forzar).
 8. **Merge con conflictos:** queda un aviso arriba con **Abortar merge**. Resuelve los archivos en tu editor, márcalos como resueltos (**+**) y haz **Commit del merge** (el mensaje ya viene propuesto).
+   **Rebase:** en la pestaña **Ramas**, **Rebase** sobre otra rama (pide confirmación y exige no tener cambios sin commitear). Si hay conflictos queda un aviso con **Continuar rebase**, **Omitir commit** y **Abortar rebase**: resuelve en tu editor, marca con **+** y continúa. Tras un rebase de commits ya subidos, el push requerirá force (la app no lo hace por ti).
 9. **Stash** (pestaña): guarda tus cambios con mensaje (opcionalmente los archivos sin seguimiento), y luego **Aplicar** (conserva el stash), **Pop** (lo elimina) o **×**; **Vaciar** elimina todos (con confirmación). Clic en un stash para ver qué contiene.
 10. **Búsqueda de commits:** escribe en el cuadro de arriba (o pulsa `/`) y Enter. Busca por mensaje, autor o hash en todas las ramas, remotas y tags (sin distinguir mayúsculas, texto literal). Clic en un resultado para ver su detalle.
 11. **Tablero** (▦ o `b`): todos tus repos en una tabla con rama, cambios, `↑` y `↓`, y botones **Fetch / Pull / Push** por fila; **Fetch todos** y filtro «solo con pendientes».

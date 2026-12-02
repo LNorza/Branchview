@@ -1,23 +1,25 @@
-import type { Branch, CommitDetail, CommitFile, DiffKind, DiffResult, FileChange, GraphData, RepoEntry, RepoStatus, ScanResult, MergeResult, RebaseResult, EnvContent, EnvFile, SearchHit, Settings, Stash, UpdateInfo } from '../src/types';
+import type { Branch, CommitDetail, CommitFile, DiffKind, DiffResult, FileChange, GraphData, RepoEntry, RepoStatus, ScanResult, MergeResult, RebaseResult, EnvContent, EnvFile, RunInfo, RunLine, RunLog, SearchHit, Settings, Stash, UpdateInfo } from '../src/types';
 
 interface PatchState extends Partial<DiffResult> { loading?: boolean; error?: string }
 interface DiffState extends PatchState { file: string; kind: DiffKind }
 interface SearchView { q: string; hits?: SearchHit[]; loading?: boolean; error?: string }
 interface CommitView { from: 'graph' | 'search'; hash: string; detail?: CommitDetail; error?: string; file?: CommitFile; patch: PatchState | null }
 interface EnvEdit { file: string; original: string; content: string; ignored: boolean; loading?: boolean; error?: string }
+interface RunState { path: string; lines: RunLine[]; since: number; info: RunInfo | null; cmd: string | null; stick: boolean }
 interface AppState {
   repos: RepoEntry[];
   current: string | null;
   status: RepoStatus | null;
   graph: GraphData | null;
   limit: number;
-  view: 'graph' | 'diff' | 'commit' | 'search' | 'env';
+  view: 'graph' | 'diff' | 'commit' | 'search' | 'env' | 'run';
   diff: DiffState | null;
   commit: CommitView | null;
   scrolls: Record<string, number>;
   branches: Branch[];
   stashes: Stash[];
-  tab: 'changes' | 'branches' | 'stash' | 'env';
+  tab: 'changes' | 'branches' | 'stash' | 'env' | 'run';
+  run: RunState | null;
   envFiles: EnvFile[] | null;
   env: EnvEdit | null;
   newEnv: string;
@@ -34,7 +36,7 @@ interface AppState {
   drafts: Record<string, string>;
   busy: boolean;
 }
-const state: AppState = { repos: [], current: null, status: null, graph: null, limit: 300, view: 'graph', diff: null, commit: null, scrolls: {}, drafts: {}, busy: false, branches: [], stashes: [], tab: 'changes', envFiles: null, env: null, newEnv: '', newBranch: '', stashMsg: '', stashUntracked: true,
+const state: AppState = { repos: [], current: null, status: null, graph: null, limit: 300, view: 'graph', diff: null, commit: null, scrolls: {}, drafts: {}, busy: false, branches: [], stashes: [], tab: 'changes', run: null, envFiles: null, env: null, newEnv: '', newBranch: '', stashMsg: '', stashUntracked: true,
   board: false, boardOnlyPending: false, boardBusy: [], search: null, searchText: '', repoFilter: '', auto: true };
 
 function $<T extends HTMLElement = HTMLElement>(sel: string): T {
@@ -118,6 +120,7 @@ function renderSidebar(): void {
           r.changes ? h('span', { class: 'ind dirty', title: 'Cambios sin commit' }, `● ${r.changes}`) : null,
           r.ahead ? h('span', { class: 'ind up', title: 'Commits sin subir' }, `↑${r.ahead}`) : null,
           r.behind ? h('span', { class: 'ind down', title: 'Commits por bajar' }, `↓${r.behind}`) : null,
+          r.running ? h('span', { class: 'ind run', title: 'Proceso en ejecución (pestaña Run)' }, '▶') : null,
         ];
     return h('li', { class: r.path === state.current ? 'active' : '', title: r.path, onclick: () => void selectRepo(r.path) },
       h('div', { class: 'r-name' }, r.name),
@@ -136,7 +139,7 @@ async function removeRepo(r: RepoEntry): Promise<void> {
 // ---------- Repo ----------
 async function selectRepo(p: string): Promise<void> {
   if (p !== state.current && !confirmDiscardEnv()) return;
-  state.envFiles = null; state.env = null;
+  state.envFiles = null; state.env = null; state.run = null;
   state.current = p; state.limit = 300; state.view = 'graph'; state.diff = null; state.commit = null; state.scrolls = {}; state.tab = 'changes';
   state.board = false; state.search = null; state.searchText = '';
   try { localStorage.setItem('bv.last', p); } catch { /* sin localStorage */ }
@@ -192,6 +195,7 @@ function renderMain(): void {
   const center = state.view === 'commit' && state.commit ? renderCommit(state.commit)
     : state.view === 'search' && state.search ? renderSearch(state.search)
     : state.view === 'env' && state.env ? renderEnv(state.env)
+    : state.view === 'run' && state.run ? renderRunLog(state.run)
     : state.view === 'diff' && state.diff ? renderDiff(state.diff) : renderGraph(g);
   const body = h('div', { class: 'body' }, center, renderPanel(s));
   // Conserva la posición de scroll de las listas al volver a pintar (refrescos, cambio de vista).
@@ -199,6 +203,7 @@ function renderMain(): void {
   const banner = mergeBanner(s) ?? rebaseBanner(s);
   paint(head, ...(banner ? [banner] : []), body);
   for (const sel of KEEP_SCROLL) { const el = document.querySelector(sel); if (el) el.scrollTop = state.scrolls[sel] ?? 0; }
+  if (state.view === 'run' && state.run?.stick) { const el = document.getElementById('run-log'); if (el) el.scrollTop = el.scrollHeight; }
 }
 const KEEP_SCROLL = ['.graph-scroll', '.cfiles', '.changes'];
 
@@ -314,14 +319,15 @@ function changesTab(s: RepoStatus): Kid[] {
 function renderPanel(s: RepoStatus): HTMLElement {
   const total = s.staged.length + s.unstaged.length + s.untracked.length + s.conflicts.length;
   const tab = (id: AppState['tab'], label: string): HTMLElement =>
-    h('button', { class: 'tab' + (state.tab === id ? ' on' : ''), onclick: () => { state.tab = id; state.scrolls['.changes'] = 0; if (id === 'env') void loadEnvFiles(); renderMain(); } }, label);
-  const content = state.tab === 'branches' ? branchesTab(s) : state.tab === 'stash' ? stashTab(s) : state.tab === 'env' ? envTab() : changesTab(s);
+    h('button', { class: 'tab' + (state.tab === id ? ' on' : ''), onclick: () => setTab(id) }, label);
+  const content = state.tab === 'branches' ? branchesTab(s) : state.tab === 'stash' ? stashTab(s) : state.tab === 'env' ? envTab() : state.tab === 'run' ? runTab(s) : changesTab(s);
   return h('div', { class: 'changes' },
     h('div', { class: 'tabs' },
       tab('changes', total ? `Cambios (${total})` : 'Cambios'),
       tab('branches', `Ramas (${state.branches.filter((b) => b.kind === 'local').length})`),
       tab('stash', state.stashes.length ? `Stash (${state.stashes.length})` : 'Stash'),
-      tab('env', state.envFiles?.length ? `Env (${state.envFiles.length})` : 'Env')),
+      tab('env', state.envFiles?.length ? `Env (${state.envFiles.length})` : 'Env'),
+      tab('run', state.run?.info?.running ? 'Run ▶' : 'Run')),
     content);
 }
 
@@ -336,6 +342,144 @@ function mergeBanner(s: RepoStatus): HTMLElement | null {
     h('button', {
       onclick: () => { if (confirm('¿Abortar el merge? Se descartan los cambios que trajo.')) void act('Abortar merge', 'merge-abort', null); },
     }, 'Abortar merge'));
+}
+
+// ---------- Run ----------
+function setTab(id: AppState['tab']): void {
+  if (id === 'run' && state.view === 'env') { if (!confirmDiscardEnv()) return; state.env = null; }
+  state.tab = id; state.scrolls['.changes'] = 0;
+  if (id === 'env') void loadEnvFiles();
+  if (id === 'run') { state.view = 'run'; void pollRun(); }
+  else if (state.view === 'run') state.view = 'graph';
+  renderMain();
+}
+
+const runKey = (i: RunInfo | null): string => i ? [i.running, i.stopping, i.code, i.signal, i.command, i.suggested].join('|') : '';
+
+function ensureRun(): RunState {
+  if (!state.run || state.run.path !== state.current) state.run = { path: cur(), lines: [], since: 0, info: null, cmd: null, stick: true };
+  return state.run;
+}
+
+let runPolling = false;
+async function pollRun(): Promise<void> {
+  if (runPolling || !state.current || state.board || state.tab !== 'run') return;
+  runPolling = true;
+  const run = ensureRun();
+  try {
+    const r = await api<RunLog>('/api/run?' + qs({ path: run.path, since: run.since }));
+    if (state.run !== run) return; // cambió de repo mientras tanto
+    if (r.next < run.since) { run.lines = []; run.since = 0; } // el servidor reinició: volver a leer todo
+    const before = runKey(run.info);
+    run.info = r;
+    if (run.cmd === null) run.cmd = r.command;
+    if (r.lines.length) {
+      run.lines.push(...r.lines);
+      if (run.lines.length > 5000) run.lines.splice(0, run.lines.length - 5000);
+      run.since = r.next;
+    }
+    if (runKey(r) !== before) renderMain();
+    else if (r.lines.length && state.view === 'run') appendRunLines(r.lines);
+  } catch { /* servidor ocupado o reiniciando: se reintenta */ }
+  finally { runPolling = false; }
+}
+
+const ANSI = /\x1b\[([0-9;]*)m|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b./g;
+/** Convierte los colores ANSI básicos (SGR) en spans; el resto de secuencias de escape se descarta. */
+function ansi(raw: string): Kid {
+  const text = raw.includes('\r') ? raw.slice(raw.lastIndexOf('\r') + 1) || raw.replace(/\r/g, '') : raw; // barras de progreso: gana el último tramo
+  if (!text.includes('\x1b')) return text;
+  const out: Node[] = [];
+  let fg = '', bold = false, last = 0;
+  const emit = (s: string): void => {
+    if (!s) return;
+    out.push(fg || bold ? h('span', { class: (fg ? 'c' + fg : '') + (bold ? ' cb' : '') }, s) : document.createTextNode(s));
+  };
+  for (const m of text.matchAll(ANSI)) {
+    emit(text.slice(last, m.index));
+    last = m.index + m[0].length;
+    if (m[1] === undefined) continue;
+    const codes = m[1] === '' ? [0] : m[1].split(';').map(Number);
+    for (let i = 0; i < codes.length; i++) {
+      const c = codes[i]!;
+      if (c === 0) { fg = ''; bold = false; }
+      else if (c === 1) bold = true;
+      else if (c === 22) bold = false;
+      else if ((c >= 30 && c <= 37) || (c >= 90 && c <= 97)) fg = String(c);
+      else if (c === 39) fg = '';
+      else if (c === 38 || c === 48) i += codes[i + 1] === 5 ? 2 : codes[i + 1] === 2 ? 4 : 0; // colores de 256/24 bits: se ignoran
+    }
+  }
+  emit(text.slice(last));
+  return out;
+}
+
+const runLineEl = (l: RunLine): HTMLElement => h('div', { class: 'rl ' + l.s }, ansi(l.t) || ' ');
+
+function appendRunLines(lines: RunLine[]): void {
+  const el = document.getElementById('run-log');
+  if (!el) return;
+  const stick = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  el.append(...lines.map(runLineEl));
+  while (el.childElementCount > 5000) el.firstElementChild?.remove();
+  if (stick) el.scrollTop = el.scrollHeight;
+}
+
+function renderRunLog(run: RunState): HTMLElement {
+  const i = run.info;
+  const log = h('div', {
+    id: 'run-log', class: 'runlog mono',
+    onscroll: (e: Event) => { const el = e.target as HTMLElement; run.stick = el.scrollHeight - el.scrollTop - el.clientHeight < 40; },
+  }, run.lines.length ? run.lines.map(runLineEl) : h('div', { class: 'rl sys' }, i?.command ? 'Pulsa Iniciar para ejecutar: ' + i.command : 'Configura un comando en el panel de la derecha.'));
+  return h('div', { class: 'graph-wrap' },
+    h('div', { class: 'diff-head' },
+      h('button', { onclick: backToGraph, title: 'Volver al grafo (Esc)' }, '← Grafo'),
+      h('strong', { class: 'mono' }, i?.runCommand ?? i?.command ?? 'Run'),
+      i?.running ? h('span', { class: 'pill', title: `PID ${i.pid}` }, i.stopping ? 'deteniendo…' : '▶ en ejecución')
+        : i?.runCommand ? h('span', { class: 'pill up' }, i.signal ? `terminó (${i.signal})` : `terminó (código ${i.code})`) : null),
+    log);
+}
+
+async function runAction(label: string, action: string, busyText?: string): Promise<void> {
+  await act(label, action, null, busyText);
+  void pollRun();
+}
+
+function runTab(s: RepoStatus): HTMLElement {
+  const run = ensureRun();
+  const i = run.info;
+  const saved = i?.command ?? '';
+  const draft = run.cmd ?? saved;
+  const dirty = draft.trim() !== saved;
+  const input = h('input', {
+    type: 'text', id: 'run-cmd', spellcheck: false, placeholder: i?.suggested ?? 'Comando (p. ej. npm run dev)',
+    oninput: (e: Event) => { run.cmd = (e.target as HTMLInputElement).value; },
+    onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') void saveRunCommand(run); },
+  });
+  input.value = draft;
+  const running = !!i?.running;
+  return h('div', { class: 'tabbody' },
+    h('div', { class: 'inline' }, input,
+      h('button', { class: 'primary', disabled: !dirty, onclick: () => void saveRunCommand(run), title: 'Guardar el comando para este repo' }, 'Guardar')),
+    i?.suggested && i.suggested !== draft.trim()
+      ? h('div', { class: 'bsub' }, 'Sugerido: ', h('a', { href: '#', class: 'mono', onclick: (e: Event) => { e.preventDefault(); run.cmd = i.suggested; renderMain(); } }, i.suggested)) : null,
+    h('div', { class: 'runbtns' },
+      h('button', { class: 'primary', disabled: running || !saved || dirty, onclick: () => void runAction('Iniciar', 'run-start'), title: dirty ? 'Guarda el comando primero' : saved ? 'Ejecuta el comando en la carpeta del repo' : 'Configura un comando' }, '▶ Iniciar'),
+      h('button', { disabled: !running || i?.stopping, onclick: () => void runAction('Detener', 'run-stop', 'Deteniendo…'), title: 'Detiene el proceso y todos sus hijos' }, '■ Detener'),
+      h('button', { disabled: !saved || dirty || i?.stopping, onclick: () => void runAction('Reiniciar', 'run-restart', 'Reiniciando…'), title: 'Detiene y vuelve a lanzar' }, '↻ Reiniciar'),
+      h('button', { onclick: () => { run.lines = []; void act('Limpiar', 'run-clear', null).then(() => pollRun()); }, title: 'Borra el log' }, 'Limpiar')),
+    h('div', { class: 'clean' }, running
+      ? `En ejecución desde ${ago(i?.startedAt ?? Date.now())} · PID ${i?.pid}. Los procesos se cierran al salir de la app.`
+      : `Se ejecuta en ${s.branch ? 'la carpeta del repo' : '—'} con tu shell; la salida se muestra a la izquierda.`));
+}
+
+async function saveRunCommand(run: RunState): Promise<void> {
+  const command = (run.cmd ?? '').trim();
+  if (command === (run.info?.command ?? '')) return;
+  if (command && !confirm(`Se guardará este comando para este repo y se ejecutará en tu máquina al pulsar Iniciar:\n\n${command}\n\n¿Continuar?`)) return;
+  await act('Guardar comando', 'run-config', { command });
+  run.cmd = command || null;
+  void pollRun();
 }
 
 // ---------- Env ----------
@@ -578,6 +722,7 @@ function renderDiff(d: DiffState): HTMLElement {
 // ---------- Detalle de commit ----------
 function backToGraph(): void {
   if (state.view === 'env') { if (!confirmDiscardEnv()) return; state.env = null; }
+  if (state.view === 'run') { state.view = 'graph'; renderMain(); return; }
   if (state.view === 'commit' && state.commit?.from === 'search' && state.search) { state.view = 'search'; state.commit = null; renderMain(); return; }
   state.view = 'graph'; state.diff = null; state.commit = null; state.search = null; renderMain();
 }
@@ -827,6 +972,7 @@ async function poll(): Promise<void> {
   } catch { /* se reintenta en el siguiente ciclo */ } finally { polling = false; }
 }
 setInterval(() => void poll(), 5000);
+setInterval(() => { if (!document.hidden) void pollRun(); }, 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void poll(); });
 
 try { state.auto = localStorage.getItem('bv.auto') !== '0'; } catch { /* sin localStorage */ }
@@ -882,14 +1028,14 @@ document.addEventListener('keydown', (e) => {
   }
   const t = e.target;
   if ((t instanceof HTMLInputElement && !['checkbox', 'button'].includes(t.type)) || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return;
-  const tabs = ['changes', 'branches', 'stash', 'env'] as const;
+  const tabs = ['changes', 'branches', 'stash', 'env', 'run'] as const;
   switch (e.key) {
     case '/': e.preventDefault(); if (!state.board) document.getElementById('commit-search')?.focus(); break;
     case 'r': void refreshAll(); break;
     case 'f': if (state.current && !state.board) void doFetch(); break;
     case 'b': toggleBoard(); break;
     case 'g': if (!state.board && state.view !== 'graph') backToGraph(); break;
-    case '1': case '2': case '3': case '4': if (!state.board) { state.tab = tabs[Number(e.key) - 1]!; state.scrolls['.changes'] = 0; if (state.tab === 'env') void loadEnvFiles(); renderMain(); } break;
+    case '1': case '2': case '3': case '4': case '5': if (!state.board) setTab(tabs[Number(e.key) - 1]!); break;
     case '[': moveRepo(-1); break;
     case ']': moveRepo(1); break;
     case '?': helpDlg.showModal(); break;

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export interface Config { port: number | undefined; repos: string[]; checkUpdates: boolean }
+export interface Config { port: number | undefined; repos: string[]; checkUpdates: boolean; /** Comando de ejecución por repo (pestaña Run). */ commands: Record<string, string> }
 
 /** Carpeta de configuración del usuario según el sistema operativo. */
 function userConfigDir(): string {
@@ -29,14 +29,16 @@ export const FILE = resolveFile();
 export function load(): Config {
   try {
     const raw: unknown = JSON.parse(fs.readFileSync(FILE, 'utf8'));
-    const r = (raw && typeof raw === 'object' ? raw : {}) as { port?: unknown; repos?: unknown; checkUpdates?: unknown };
+    const r = (raw && typeof raw === 'object' ? raw : {}) as { port?: unknown; repos?: unknown; checkUpdates?: unknown; commands?: unknown };
     return {
       port: typeof r.port === 'number' ? r.port : undefined,
       repos: Array.isArray(r.repos) ? r.repos.filter((x): x is string => typeof x === 'string') : [],
       checkUpdates: r.checkUpdates !== false, // activado salvo que se desactive
+      commands: r.commands && typeof r.commands === 'object' && !Array.isArray(r.commands)
+        ? Object.fromEntries(Object.entries(r.commands).filter((e): e is [string, string] => typeof e[1] === 'string')) : {},
     };
   } catch {
-    return { port: undefined, repos: [], checkUpdates: true };
+    return { port: undefined, repos: [], checkUpdates: true, commands: {} };
   }
 }
 

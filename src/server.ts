@@ -4,6 +4,7 @@ import path from 'node:path';
 import * as config from './lib/config';
 import * as G from './lib/git';
 import * as E from './lib/env';
+import * as R from './lib/runner';
 import { checkForUpdate, repoFromUrl } from './lib/update';
 import type { UpdateResult } from './lib/update';
 import type { AddressInfo } from 'node:net';
@@ -57,7 +58,7 @@ function requireRepo(p: unknown): string {
   return abs;
 }
 
-const persist = (): void => config.save({ port: cfg.port, repos: cfg.repos, checkUpdates: cfg.checkUpdates });
+const persist = (): void => config.save({ port: cfg.port, repos: cfg.repos, checkUpdates: cfg.checkUpdates, commands: cfg.commands });
 
 // Versión y repositorio salen de package.json (dist/server.js -> raíz del proyecto, también dentro del asar de Electron).
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')) as { version: string; repository?: { url?: string } };
@@ -85,6 +86,16 @@ const WRITE_ACTIONS = new Map<string, Action>([
   ['/api/rebase-continue', (r) => G.rebaseContinue(r)],
   ['/api/rebase-skip', (r) => G.rebaseSkip(r)],
   ['/api/rebase-abort', (r) => G.rebaseAbort(r)],
+  ['/api/run-config', async (r, b) => {
+    const command = String(b.command ?? '').trim();
+    if (command.length > 500 || /[\0\r\n]/.test(command)) throw new HttpError(400, 'Comando inválido (una sola línea, máximo 500 caracteres)');
+    if (command) cfg.commands[r] = command; else delete cfg.commands[r];
+    persist();
+  }],
+  ['/api/run-start', async (r) => R.start(r, cfg.commands[r] ?? '')],
+  ['/api/run-stop', (r) => R.stop(r)],
+  ['/api/run-restart', (r) => R.restart(r, cfg.commands[r] ?? '')],
+  ['/api/run-clear', async (r) => R.clear(r)],
   ['/api/stash-push', (r, b) => G.stashPush(r, b.message, b.untracked === true)],
   ['/api/stash-apply', (r, b) => G.stashApply(r, b.hash, false)],
   ['/api/stash-pop', (r, b) => G.stashApply(r, b.hash, true)],
@@ -101,7 +112,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   if (m === 'GET' && p === '/api/repos') {
     const list: RepoEntry[] = await Promise.all(
       cfg.repos.map((r): Promise<RepoEntry> =>
-        G.summary(r).catch((e: unknown) => ({ path: r, name: path.basename(r), error: e instanceof Error ? e.message : String(e) }))
+        G.summary(r).then((s) => ({ ...s, running: R.isRunning(r) })).catch((e: unknown) => ({ path: r, name: path.basename(r), error: e instanceof Error ? e.message : String(e) }))
       )
     );
     return send(res, 200, { repos: list });
@@ -121,6 +132,8 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     const body = await readBody(req);
     const abs = path.resolve(String(body.path ?? ''));
     cfg.repos = cfg.repos.filter((r) => r !== abs);
+    await R.stop(abs).catch(() => {});
+    delete cfg.commands[abs];
     persist();
     return send(res, 200, { ok: true });
   }
@@ -145,6 +158,10 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   if (m === 'POST' && p === '/api/env-save') {
     const body = await readBody(req);
     return send(res, 200, await E.writeEnv(requireRepo(body.path), body.file, body.content));
+  }
+  if (m === 'GET' && p === '/api/run') {
+    const repo = requireRepo(q('path'));
+    return send(res, 200, R.logs(repo, cfg.commands[repo] ?? '', Math.max(0, Number(q('since')) || 0)));
   }
   if (m === 'GET' && p === '/api/update') return send(res, 200, await updateInfo());
   if (m === 'GET' && p === '/api/settings') return send(res, 200, { checkUpdates: cfg.checkUpdates } satisfies Settings);
@@ -234,7 +251,7 @@ export function startServer(port: number): Promise<RunningServer> {
       resolve({
         port: actual,
         url: `http://localhost:${actual}`,
-        close: () => new Promise((done) => { server.close(() => done()); server.closeAllConnections(); }),
+        close: () => new Promise((done) => { R.stopAll(); server.close(() => done()); server.closeAllConnections(); }),
       });
     });
   });

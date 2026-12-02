@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import * as runner from './lib/runner';
 import { startServer, configuredPort, configFile } from './server';
 
 const USAGE = `branchview — panel local para tus repos git
@@ -48,3 +49,6 @@ startServer(PORT).then(({ url }) => {
   console.error(e.code === 'EADDRINUSE' ? `El puerto ${PORT} ya está en uso. Prueba otro con --port.` : e.message);
   process.exit(1);
 });
+
+// Los procesos lanzados desde la pestaña Run van en su propio grupo: hay que cerrarlos al salir con Ctrl+C.
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () => { runner.stopAll(); process.exit(0); });

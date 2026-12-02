@@ -33,6 +33,8 @@ export interface RepoSummary {
   changes: number;
   conflicts: number;
   version: string;
+  /** Hay un proceso ejecutándose desde la pestaña Run. */
+  running?: boolean;
 }
 export interface RepoError { path: string; name: string; error: string }
 export type RepoEntry = RepoSummary | RepoError;
@@ -104,3 +106,20 @@ export interface Settings { checkUpdates: boolean }
 
 export interface EnvFile { file: string; /** git lo ignora (no se subirá por accidente). */ ignored: boolean }
 export interface EnvContent { file: string; content: string; ignored: boolean }
+
+export interface RunLine { id: number; s: 'out' | 'err' | 'sys'; t: string }
+export interface RunInfo {
+  running: boolean;
+  stopping: boolean;
+  pid: number | null;
+  startedAt: number | null;
+  /** Código de salida del último proceso (null si sigue vivo, nunca corrió o murió por señal). */
+  code: number | null;
+  signal: string | null;
+  /** Comando con el que se lanzó el último proceso. */
+  runCommand: string | null;
+  /** Comando guardado para este repo. */
+  command: string;
+  suggested: string | null;
+}
+export interface RunLog extends RunInfo { lines: RunLine[]; next: number }

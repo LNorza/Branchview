@@ -112,7 +112,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   if (m === 'GET' && p === '/api/repos') {
     const list: RepoEntry[] = await Promise.all(
       cfg.repos.map((r): Promise<RepoEntry> =>
-        G.summary(r).then((s) => ({ ...s, running: R.isRunning(r) })).catch((e: unknown) => ({ path: r, name: path.basename(r), error: e instanceof Error ? e.message : String(e) }))
+        G.summary(r).then((s) => ({ ...s, running: R.isRunning(r), command: cfg.commands[r] ?? '' })).catch((e: unknown) => ({ path: r, name: path.basename(r), error: e instanceof Error ? e.message : String(e) }))
       )
     );
     return send(res, 200, { repos: list });

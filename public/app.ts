@@ -1,4 +1,4 @@
-import type { Branch, CommitDetail, CommitFile, DiffKind, DiffResult, FileChange, GraphData, RepoEntry, RepoStatus, ScanResult, MergeResult, RebaseResult, EnvContent, EnvFile, RunInfo, RunLine, RunLog, SearchHit, Settings, Stash, UpdateInfo } from '../src/types';
+import type { Branch, CommitDetail, CommitFile, DiffKind, DiffResult, FileChange, GraphData, RepoEntry, RepoStatus, ScanResult, MergeResult, RebaseResult, EnvContent, EnvFile, RepoSummary, RunInfo, RunLine, RunLog, SearchHit, Settings, Stash, UpdateInfo } from '../src/types';
 
 interface PatchState extends Partial<DiffResult> { loading?: boolean; error?: string }
 interface DiffState extends PatchState { file: string; kind: DiffKind }
@@ -125,8 +125,40 @@ function renderSidebar(): void {
     return h('li', { class: r.path === state.current ? 'active' : '', title: r.path, onclick: () => void selectRepo(r.path) },
       h('div', { class: 'r-name' }, r.name),
       h('div', { class: 'r-sub' }, sub),
+      'error' in r ? null : sidebarRunControls(r),
       h('button', { class: 'r-x', title: 'Quitar de la lista (no borra nada)', onclick: (e: Event) => { e.stopPropagation(); void removeRepo(r); } }, '×'));
   }));
+}
+
+// Control del proceso de cada repo, directamente en la lista lateral.
+const runBusy = new Set<string>();
+
+function sidebarRunControls(r: RepoSummary): HTMLElement {
+  const busy = runBusy.has(r.path);
+  const btn = (label: string, title: string, fn: () => void, extra = ''): HTMLElement =>
+    h('button', { class: 'mini ' + extra, disabled: busy, title, onclick: (e: Event) => { e.stopPropagation(); fn(); } }, label);
+  if (r.running) return h('div', { class: 'r-run' },
+    btn('■ Detener', 'Detiene el proceso y todos sus hijos', () => void sidebarRun(r, 'run-stop')),
+    btn('↻ Reiniciar', 'Detiene y vuelve a lanzar', () => void sidebarRun(r, 'run-restart')));
+  if (!r.command) return h('div', { class: 'r-run' },
+    btn('▶ Configurar', 'Define el comando para ejecutar este repo', () => void openRunConfig(r.path)));
+  return h('div', { class: 'r-run' },
+    btn('▶ Iniciar', r.command, () => void sidebarRun(r, 'run-start'), 'go'));
+}
+
+async function sidebarRun(r: RepoSummary, action: 'run-start' | 'run-stop' | 'run-restart'): Promise<void> {
+  if (runBusy.has(r.path)) return;
+  runBusy.add(r.path); renderSidebar();
+  try { await api('/api/' + action, { method: 'POST', body: { path: r.path } }); }
+  catch (e) { alert(`${r.name}: ${errMsg(e)}`); }
+  runBusy.delete(r.path);
+  await loadRepos().catch(() => { /* se reintenta en el siguiente ciclo */ });
+  if (state.run?.path === r.path) void pollRun();
+}
+
+async function openRunConfig(path: string): Promise<void> {
+  if (state.current !== path) await selectRepo(path);
+  setTab('run');
 }
 
 async function removeRepo(r: RepoEntry): Promise<void> {
@@ -460,36 +492,44 @@ function runTab(s: RepoStatus): HTMLElement {
   const run = ensureRun();
   const i = run.info;
   const saved = i?.command ?? '';
-  const draft = run.cmd ?? saved;
-  const dirty = draft.trim() !== saved;
   const input = h('input', {
     type: 'text', id: 'run-cmd', spellcheck: false, placeholder: i?.suggested ?? 'Comando (p. ej. npm run dev)',
-    oninput: (e: Event) => { run.cmd = (e.target as HTMLInputElement).value; },
-    onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') void saveRunCommand(run); },
+    onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') void saveRunCommand(run); else if (e.key === 'Escape' && (run.cmd ?? saved) !== saved) { e.stopPropagation(); resetRunCommand(run); } },
   });
-  input.value = draft;
-  const running = !!i?.running;
+  input.value = run.cmd ?? saved;
+  const save = h('button', { class: 'primary', onclick: () => void saveRunCommand(run), title: 'Guardar el comando para este repo (Enter)' }, 'Guardar');
+  const reset = h('button', {
+    onclick: () => resetRunCommand(run), title: saved ? `Volver al comando guardado: ${saved}` : 'Vaciar el campo (no hay comando guardado)',
+  }, '↺ Restablecer');
+  // Los botones se habilitan según lo escrito, sin repintar el panel (así no se pierde el foco al teclear).
+  const sync = (): void => { const dirty = input.value.trim() !== saved; save.disabled = !dirty; reset.disabled = !dirty; };
+  input.addEventListener('input', () => { run.cmd = input.value; sync(); });
+  sync();
   return h('div', { class: 'tabbody' },
-    h('div', { class: 'inline' }, input,
-      h('button', { class: 'primary', disabled: !dirty, onclick: () => void saveRunCommand(run), title: 'Guardar el comando para este repo' }, 'Guardar')),
-    i?.suggested && i.suggested !== draft.trim()
+    h('div', { class: 'inline' }, input, save, reset),
+    i?.suggested && i.suggested !== saved
       ? h('div', { class: 'bsub' }, 'Sugerido: ', h('a', { href: '#', class: 'mono', onclick: (e: Event) => { e.preventDefault(); run.cmd = i.suggested; renderMain(); } }, i.suggested)) : null,
     h('div', { class: 'runbtns' },
-      h('button', { class: 'primary', disabled: running || !saved || dirty, onclick: () => void runAction('Iniciar', 'run-start'), title: dirty ? 'Guarda el comando primero' : saved ? 'Ejecuta el comando en la carpeta del repo' : 'Configura un comando' }, '▶ Iniciar'),
-      h('button', { disabled: !running || i?.stopping, onclick: () => void runAction('Detener', 'run-stop', 'Deteniendo…'), title: 'Detiene el proceso y todos sus hijos' }, '■ Detener'),
-      h('button', { disabled: !saved || dirty || i?.stopping, onclick: () => void runAction('Reiniciar', 'run-restart', 'Reiniciando…'), title: 'Detiene y vuelve a lanzar' }, '↻ Reiniciar'),
-      h('button', { onclick: () => { run.el.replaceChildren(); void act('Limpiar', 'run-clear', null).then(() => pollRun()); }, title: 'Borra el log' }, 'Limpiar')),
-    h('div', { class: 'clean' }, running
-      ? `En ejecución desde ${ago(i?.startedAt ?? Date.now())} · PID ${i?.pid}. Los procesos se cierran al salir de la app.`
-      : `Se ejecuta en ${s.branch ? 'la carpeta del repo' : '—'} con tu shell; la salida se muestra a la izquierda.`));
+      h('button', { onclick: () => { run.el.replaceChildren(); void act('Limpiar', 'run-clear', null).then(() => pollRun()); }, title: 'Borra el log' }, 'Limpiar log')),
+    h('div', { class: 'clean' }, i?.running
+      ? `En ejecución desde ${ago(i.startedAt ?? Date.now())} · PID ${i.pid}. Detén o reinicia desde la lista de repos (izquierda). Los procesos se cierran al salir de la app.`
+      : `Inicia el proceso con ▶ en la lista de repos (izquierda). Se ejecuta en ${s.branch ? 'la carpeta del repo' : '—'} con tu shell.`));
+}
+
+function resetRunCommand(run: RunState): void {
+  run.cmd = run.info?.command ?? '';
+  renderMain();
+  document.getElementById('run-cmd')?.focus();
 }
 
 async function saveRunCommand(run: RunState): Promise<void> {
   const command = (run.cmd ?? '').trim();
   if (command === (run.info?.command ?? '')) return;
   if (command && !confirm(`Se guardará este comando para este repo y se ejecutará en tu máquina al pulsar Iniciar:\n\n${command}\n\n¿Continuar?`)) return;
-  await act('Guardar comando', 'run-config', { command });
-  run.cmd = command || null;
+  if (!(await act('Guardar comando', 'run-config', { command }))) return;
+  if (run.info) run.info.command = command;
+  run.cmd = command;
+  renderMain();
   void pollRun();
 }
 

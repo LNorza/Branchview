@@ -35,6 +35,8 @@ export interface RepoSummary {
   version: string;
   /** Hay un proceso ejecutándose desde la pestaña Run. */
   running?: boolean;
+  /** Comando de ejecución guardado para este repo ('' si no hay). */
+  command?: string;
 }
 export interface RepoError { path: string; name: string; error: string }
 export type RepoEntry = RepoSummary | RepoError;

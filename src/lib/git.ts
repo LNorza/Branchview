@@ -198,12 +198,18 @@ function parseRefs(decor: string | undefined, remotes: string[]): Ref[] {
   return refs;
 }
 
-export async function graph(repo: string, rawLimit: unknown = 300): Promise<GraphData> {
+/** `scope` «current»: solo la rama actual y su rama del servidor (oculta las demás ramas del historial). */
+export async function graph(repo: string, rawLimit: unknown = 300, scope: unknown = 'all'): Promise<GraphData> {
   const limit = Math.min(Math.max(parseInt(String(rawLimit), 10) || 300, 10), 5000);
   const remotes = (await git(repo, ['remote'])).split('\n').filter(Boolean);
   let logOut: string;
+  let revs = ['--branches', '--remotes', '--tags', 'HEAD'];
+  if (scope === 'current') {
+    const up = await git(repo, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}']).then((o) => o.trim(), () => '');
+    revs = up ? ['HEAD', up] : ['HEAD'];
+  }
   try {
-    logOut = await git(repo, ['log', '--branches', '--remotes', '--tags', 'HEAD', '--topo-order', `--max-count=${limit + 1}`, `--format=${FMT}`]);
+    logOut = await git(repo, ['log', ...revs, '--topo-order', `--max-count=${limit + 1}`, `--format=${FMT}`]);
   } catch {
     try {
       logOut = await git(repo, ['log', '--branches', '--remotes', '--tags', '--topo-order', `--max-count=${limit + 1}`, `--format=${FMT}`]);

@@ -5,6 +5,7 @@ import * as config from './lib/config';
 import * as G from './lib/git';
 import * as E from './lib/env';
 import * as R from './lib/runner';
+import { explainGitError } from './lib/explain';
 import { checkForUpdate, repoFromUrl } from './lib/update';
 import type { UpdateResult } from './lib/update';
 import type { AddressInfo } from 'node:net';
@@ -112,7 +113,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   if (m === 'GET' && p === '/api/repos') {
     const list: RepoEntry[] = await Promise.all(
       cfg.repos.map((r): Promise<RepoEntry> =>
-        G.summary(r).then((s) => ({ ...s, running: R.isRunning(r), command: cfg.commands[r] ?? '' })).catch((e: unknown) => ({ path: r, name: path.basename(r), error: e instanceof Error ? e.message : String(e) }))
+        G.summary(r).then((s) => ({ ...s, running: R.isRunning(r), url: R.runningUrl(r), command: cfg.commands[r] ?? '' })).catch((e: unknown) => ({ path: r, name: path.basename(r), error: e instanceof Error ? e.message : String(e) }))
       )
     );
     return send(res, 200, { repos: list });
@@ -143,7 +144,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     return send(res, 200, { found });
   }
   if (m === 'GET' && p === '/api/status') return send(res, 200, await G.status(requireRepo(q('path'))));
-  if (m === 'GET' && p === '/api/graph') return send(res, 200, await G.graph(requireRepo(q('path')), q('limit')));
+  if (m === 'GET' && p === '/api/graph') return send(res, 200, await G.graph(requireRepo(q('path')), q('limit'), q('scope')));
   if (m === 'GET' && p === '/api/diff') {
     const k = q('kind');
     const kind: DiffKind = k === 'staged' || k === 'untracked' ? k : 'unstaged';
@@ -233,7 +234,8 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/')) await api(req, res, url);
     else serveStatic(req, res, url);
   } catch (e) {
-    if (!res.headersSent) send(res, e instanceof HttpError ? e.status : 500, { error: e instanceof Error ? e.message : String(e) });
+    const error = e instanceof Error ? e.message : String(e);
+    if (!res.headersSent) send(res, e instanceof HttpError ? e.status : 500, { error, hint: explainGitError(error) });
     else res.end();
   }
 });

@@ -82,3 +82,11 @@ test('con salida muy rápida solo se envían las últimas líneas y se cuenta lo
   assert.strictEqual(b.lines.at(-1)!.id, a.next); // lo que se envía son siempre las más recientes
   assert.strictEqual(R.logs(d, '', a.next).lines.length, 0);
 });
+
+test('detecta la dirección local que imprime un proceso', () => {
+  assert.strictEqual(R.localUrlIn('  \x1b[32m➜\x1b[39m  Local:   \x1b[36mhttp://localhost:\x1b[1m5173\x1b[22m/\x1b[39m'), 'http://localhost:5173');
+  assert.strictEqual(R.localUrlIn('Network: http://0.0.0.0:3000/'), 'http://localhost:3000');
+  assert.strictEqual(R.localUrlIn('API docs at 127.0.0.1:8080/docs.'), 'http://127.0.0.1:8080/docs');
+  assert.strictEqual(R.localUrlIn('ver https://github.com/x/y'), null);
+  assert.strictEqual(R.localUrlIn('compilado en 3.2 s'), null);
+});

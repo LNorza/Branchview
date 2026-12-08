@@ -37,6 +37,8 @@ export interface RepoSummary {
   version: string;
   /** Hay un proceso ejecutándose desde la pestaña Run. */
   running?: boolean;
+  /** Dirección local del proceso en ejecución, si la imprimió. */
+  url?: string | null;
   /** Comando de ejecución guardado para este repo ('' si no hay). */
   command?: string;
 }
@@ -122,6 +124,8 @@ export interface RunInfo {
   signal: string | null;
   /** Comando con el que se lanzó el último proceso. */
   runCommand: string | null;
+  /** Dirección local que imprimió el proceso en ejecución (p. ej. http://localhost:3000), o null. */
+  url: string | null;
   /** Comando guardado para este repo. */
   command: string;
   suggested: string | null;

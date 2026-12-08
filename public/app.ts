@@ -7,8 +7,6 @@ interface CommitView { from: 'graph' | 'search'; hash: string; detail?: CommitDe
 interface EnvEdit { file: string; original: string; content: string; ignored: boolean; loading?: boolean; error?: string }
 interface RunState {
   path: string; el: HTMLElement; since: number; info: RunInfo | null; cmd: string | null; stick: boolean; scroll: number;
-  /** Primera URL local que imprimió el proceso (p. ej. http://localhost:3000): se ofrece abrirla en el navegador. */
-  url: string | null;
   filter: string;
   filterEl: HTMLInputElement;
 }
@@ -52,12 +50,14 @@ function $<T extends HTMLElement = HTMLElement>(sel: string): T {
 }
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+/** Explicación en lenguaje claro que el servidor adjunta a los errores de git que reconoce. */
+const hintOf = (e: unknown): string | null => (e instanceof Error && 'hint' in e && typeof e.hint === 'string' ? e.hint : null);
 
 // Mensajes y errores en un diálogo propio en lugar de alert(): el texto se puede seleccionar, copiar y desplazar
 // (la salida de un hook con pruebas puede tener cientos de líneas). La primera línea es el título.
 const msgDlg = $<HTMLDialogElement>('#dlg-msg');
 const msgBody = $<HTMLPreElement>('#msg-body');
-function showMsg(text: string): void {
+function showMsg(text: string, hint: string | null = null): void {
   // eslint-disable-next-line no-control-regex
   const clean = text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '');
   const nl = clean.indexOf('\n');
@@ -69,13 +69,17 @@ function showMsg(text: string): void {
     return;
   }
   $('#msg-title').textContent = title;
+  const hintEl = $('#msg-hint');
+  hintEl.textContent = hint ?? '';
+  hintEl.hidden = !hint;
+  $('#msg-detail').hidden = !hint || !body; // con explicación, el texto de git pasa a ser el «detalle»
   msgBody.textContent = body;
   msgDlg.showModal();
   // La causa real de un fallo (p. ej. qué paso del hook falló) suele estar al final: se muestra ese tramo.
   msgBody.scrollTop = msgBody.scrollHeight;
 }
 $('#msg-copy').addEventListener('click', () => {
-  const text = [$('#msg-title').textContent, msgBody.textContent].filter(Boolean).join('\n\n');
+  const text = [$('#msg-title').textContent, $('#msg-hint').hidden ? '' : $('#msg-hint').textContent, msgBody.textContent].filter(Boolean).join('\n\n');
   navigator.clipboard.writeText(text).then(
     () => { $('#msg-copied').textContent = 'Copiado'; },
     () => { // sin permiso de portapapeles: deja el texto seleccionado para Ctrl+C
@@ -129,6 +133,7 @@ const ICONS: Record<string, string> = {
   'arrow-left': '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
   dot: '<circle cx="12" cy="12" r="5" fill="currentColor"/>',
   'external-link': '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  settings: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
   'chevron-down': '<path d="m6 9 6 6 6-6"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
   'cloud-off': '<path d="m2 2 20 20"/><path d="M5.78 5.78A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.31-.2"/><path d="M21.53 16.11A4.5 4.5 0 0 0 17.5 10h-1.79A7 7 0 0 0 10.2 5.27"/>',
@@ -156,9 +161,9 @@ async function api<T = Record<string, never>>(url: string, opts: ApiOptions = {}
     init.body = JSON.stringify(opts.body ?? {});
   }
   const r = await fetch(url, init);
-  const data = (await r.json().catch(() => ({}))) as { error?: string };
+  const data = (await r.json().catch(() => ({}))) as { error?: string; hint?: string | null };
   if (r.status === 404 && data.error === 'No encontrado') throw new Error('El servidor no reconoce esta acción: probablemente corre una versión anterior. Reinícialo (Ctrl+C y npm start).');
-  if (!r.ok) throw new Error(data.error || `Error ${r.status}`);
+  if (!r.ok) throw Object.assign(new Error(data.error || `Error ${r.status}`), { hint: data.hint ?? null });
   return data as T;
 }
 const qs = (o: Record<string, string | number>): string =>
@@ -189,16 +194,26 @@ function renderSidebar(): void {
       ? h('span', { class: 'ind err' }, r.error.split('\n')[0])
       : [
           h('span', { class: 'branch mono', title: r.branch }, r.branch || '—'),
-          r.changes ? h('span', { class: 'ind dirty', title: 'Cambios sin commit' }, [icon('dot', 10), String(r.changes)]) : null,
-          r.ahead ? h('span', { class: 'ind up', title: 'Commits sin subir' }, [icon('arrow-up', 12), String(r.ahead)]) : null,
-          r.behind ? h('span', { class: 'ind down', title: 'Commits por bajar' }, [icon('arrow-down', 12), String(r.behind)]) : null,
-          r.running ? h('span', { class: 'ind run', title: 'Proceso en ejecución (pestaña Run)' }, icon('play', 11)) : null,
+          r.conflicts ? h('span', { class: 'ind err', title: 'Archivos con conflicto' }, `⚠ ${r.conflicts} en conflicto`) : null,
+          r.changes ? h('span', { class: 'ind dirty', title: 'Archivos modificados que aún no están en un commit' }, `${r.changes} ${r.changes === 1 ? 'cambio' : 'cambios'}`) : null,
+          r.ahead ? h('span', { class: 'ind up', title: 'Commits que aún no subes al servidor' }, [icon('arrow-up', 11), `${r.ahead} por subir`]) : null,
+          r.behind ? h('span', { class: 'ind down', title: 'Commits nuevos en el servidor que aún no traes' }, [icon('arrow-down', 11), `${r.behind} por traer`]) : null,
+          r.running ? runChip(r) : null,
         ];
     return h('li', { class: r.path === state.current ? 'active' : '', title: r.path, onclick: () => void selectRepo(r.path) },
       h('div', { class: 'r-name' }, r.name),
       h('div', { class: 'r-row' }, h('div', { class: 'r-sub' }, sub), 'error' in r ? null : sidebarRunControls(r)),
       h('button', { class: 'r-x', title: 'Quitar de la lista (no borra nada)', onclick: (e: Event) => { e.stopPropagation(); void removeRepo(r); } }, icon('x', 12)));
   }));
+}
+
+/** «● :3000» (abre la app) o «● corriendo» mientras el proceso del repo está en ejecución. */
+function runChip(r: RepoSummary): HTMLElement {
+  const port = r.url ? (/:(\d+)/.exec(r.url.replace(/^https?:\/\//, ''))?.[1] ?? null) : null;
+  const inner: Kid[] = [h('span', { class: 'rdot' }), port ? `:${port}` : 'corriendo'];
+  return r.url
+    ? h('a', { class: 'ind run rchip', href: r.url, target: '_blank', rel: 'noopener noreferrer', title: `En ejecución · abrir ${r.url} en el navegador`, onclick: (e: Event) => e.stopPropagation() }, inner)
+    : h('span', { class: 'ind run rchip', title: 'Proceso en ejecución (pestaña Run)' }, inner);
 }
 
 // Control del proceso de cada repo, directamente en la lista lateral.
@@ -226,7 +241,7 @@ async function runProcess(path: string, name: string, action: RunAction): Promis
   runBusy.add(path); renderSidebar();
   if (state.run?.path === path && state.view === 'run') renderMain();
   try { await api('/api/' + action, { method: 'POST', body: { path } }); }
-  catch (e) { showMsg(`${name}: ${errMsg(e)}`); }
+  catch (e) { showMsg(`${name}: ${errMsg(e)}`, hintOf(e)); }
   runBusy.delete(path);
   await loadRepos().catch(() => { /* se reintenta en el siguiente ciclo */ });
   if (state.run?.path === path) { if (state.view === 'run') renderMain(); void pollRun(); }
@@ -261,7 +276,7 @@ async function loadRepo(): Promise<void> {
   try {
     const [status, graph, br, st] = await Promise.all([
       api<RepoStatus>('/api/status?' + qs({ path: p })),
-      api<GraphData>('/api/graph?' + qs({ path: p, limit: state.limit })),
+      api<GraphData>('/api/graph?' + qs({ path: p, limit: state.limit, scope: graphScope })),
       api<{ branches: Branch[] }>('/api/branches?' + qs({ path: p })).catch(() => ({ branches: [] as Branch[] })),
       api<{ stashes: Stash[] }>('/api/stashes?' + qs({ path: p })).catch(() => ({ stashes: [] as Stash[] })),
     ]);
@@ -353,7 +368,7 @@ async function runSync(text: string, fn: () => Promise<void>, label: string): Pr
   state.busy = true; syncing = text; renderMain();
   let ok = true;
   try { await fn(); }
-  catch (e) { ok = false; showMsg(`${label} falló:\n${errMsg(e)}`); }
+  catch (e) { ok = false; showMsg(`${label} falló:\n${errMsg(e)}`, hintOf(e)); }
   state.busy = false; syncing = null;
   await refreshAll();
   return ok;
@@ -462,7 +477,7 @@ async function act<T extends object = object>(label: string, action: string, bod
   const b = document.activeElement;
   if (busyText && b instanceof HTMLButtonElement) { b.disabled = true; b.textContent = busyText; }
   try { result = await api<T>('/api/' + action, { method: 'POST', body: { path: cur(), ...body } }); }
-  catch (e) { showMsg(`${label} falló:\n${errMsg(e)}`); }
+  catch (e) { showMsg(`${label} falló:\n${errMsg(e)}`, hintOf(e)); }
   state.busy = false;
   await refreshAll();
   return result;
@@ -585,7 +600,7 @@ async function doCommit(andPush: boolean): Promise<void> {
     await api('/api/commit', { method: 'POST', body: { path: key, message: msg } });
     delete state.drafts[key];
     ok = true;
-  } catch (e) { showMsg('Commit falló:\n' + errMsg(e)); }
+  } catch (e) { showMsg('Commit falló:\n' + errMsg(e), hintOf(e)); }
   state.busy = false;
   await refreshAll();
   if (ok && andPush) await sync();
@@ -616,16 +631,19 @@ function changesTab(s: RepoStatus): Kid[] {
 
 function renderPanel(s: RepoStatus): HTMLElement {
   const total = changeRows(s).length + s.conflicts.length; // un archivo a medio preparar cuenta una sola vez
-  const tab = (id: AppState['tab'], label: string): HTMLElement =>
-    h('button', { class: 'tab' + (state.tab === id ? ' on' : ''), onclick: () => setTab(id) }, label);
+  // Pestañas en una sola línea: nombre + número en una pastilla (antes «Cambios (2)» se partía en dos renglones).
+  const tab = (id: AppState['tab'], label: string, count?: number, extra?: Kid): HTMLElement =>
+    h('button', { class: 'tab' + (state.tab === id ? ' on' : ''), onclick: () => setTab(id), 'aria-pressed': state.tab === id ? 'true' : 'false' },
+      label, count ? h('span', { class: 'tcount' }, String(count)) : null, extra);
   const content = state.tab === 'branches' ? branchesTab(s) : state.tab === 'stash' ? stashTab(s) : state.tab === 'env' ? envTab() : state.tab === 'run' ? runTab(s) : changesTab(s);
+  const running = state.repos.some((r) => r.path === state.current && 'running' in r && r.running);
   return h('div', { class: 'changes' },
     h('div', { class: 'tabs' },
-      tab('changes', total ? `Cambios (${total})` : 'Cambios'),
-      tab('branches', `Ramas (${state.branches.filter((b) => b.kind === 'local').length})`),
-      tab('stash', state.stashes.length ? `Stash (${state.stashes.length})` : 'Stash'),
-      tab('env', state.envFiles?.length ? `Env (${state.envFiles.length})` : 'Env'),
-      tab('run', state.run?.info?.running ? 'Run' : 'Run')),
+      tab('changes', 'Cambios', total),
+      tab('branches', 'Ramas', state.branches.filter((b) => b.kind === 'local').length),
+      tab('stash', 'Stash', state.stashes.length),
+      tab('env', 'Env', state.envFiles?.length),
+      tab('run', 'Run', undefined, running ? h('span', { class: 'tdot', title: 'En ejecución' }) : null)),
     content);
 }
 
@@ -652,14 +670,14 @@ function setTab(id: AppState['tab']): void {
   renderMain();
 }
 
-const runKey = (i: RunInfo | null): string => i ? [i.running, i.stopping, i.startedAt, i.code, i.signal, i.command, i.suggested].join('|') : '';
+const runKey = (i: RunInfo | null): string => i ? [i.running, i.stopping, i.startedAt, i.code, i.signal, i.command, i.suggested, i.url].join('|') : '';
 
 const MAX_DOM_LINES = 2000;
 
 /** El elemento del log se crea una sola vez y se reutiliza en cada repintado: así no se reconstruyen miles de líneas. */
 function newRunState(path: string): RunState {
   const filterEl = h('input', { type: 'search', id: 'run-filter', class: 'run-filter', placeholder: 'Filtrar log…', spellcheck: false, 'aria-label': 'Filtrar el log' });
-  const run: RunState = { path, el: document.createElement('div'), since: 0, info: null, cmd: null, stick: true, scroll: 0, url: null, filter: '', filterEl };
+  const run: RunState = { path, el: document.createElement('div'), since: 0, info: null, cmd: null, stick: true, scroll: 0, filter: '', filterEl };
   run.el.id = 'run-log'; run.el.className = 'runlog mono';
   filterEl.addEventListener('input', () => { run.filter = filterEl.value; applyRunFilter(run); });
   filterEl.addEventListener('keydown', (e) => { if (e.key === 'Escape' && filterEl.value) { e.stopPropagation(); filterEl.value = ''; run.filter = ''; applyRunFilter(run); } });
@@ -684,15 +702,14 @@ async function pollRun(): Promise<void> {
     const r = await api<RunLog>('/api/run?' + qs({ path: run.path, since: run.since }));
     if (state.run !== run) return; // cambió de repo mientras tanto
     if (r.next < run.since) { run.el.replaceChildren(); run.since = 0; } // el servidor reinició: volver a leer todo
-    const before = runKey(run.info) + '|' + run.url;
-    if (run.info && r.startedAt !== run.info.startedAt) run.url = null; // proceso nuevo: puede escuchar en otro puerto
+    const before = runKey(run.info);
     run.info = r;
     if (run.cmd === null) run.cmd = r.command;
     if (r.lines.length || r.skipped) {
       appendRunLines(run, r.lines, r.skipped);
       run.since = r.next;
     }
-    if (runKey(r) + '|' + run.url !== before) renderMain();
+    if (runKey(r) !== before) renderMain();
   } catch { /* servidor ocupado o reiniciando: se reintenta */ }
   finally { runPolling = false; }
 }
@@ -700,24 +717,11 @@ async function pollRun(): Promise<void> {
 const ANSI = /\x1b\[([0-9;]*)m|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b./g;
 // URLs en el log: http(s)://… o direcciones locales sin esquema (localhost:3000, 127.0.0.1:8080/api…).
 const URL_RE = /\bhttps?:\/\/[^\s"'<>`]+|\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):\d{2,5}(?:\/[^\s"'<>`]*)?/g;
-const LOCAL_URL = /^https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?(?:\/|$)/;
-
 /** Normaliza una URL encontrada en el log: sin puntuación final, con esquema y 0.0.0.0 → localhost (no se puede abrir). */
 function cleanUrl(raw: string): { text: string; href: string } {
   const text = raw.replace(/[.,;:!?)\]}'"]+$/, '');
   const href = (/^https?:\/\//.test(text) ? text : 'http://' + text).replace(/^(https?:\/\/)0\.0\.0\.0\b/, '$1localhost');
   return { text, href };
-}
-
-const stripRunAnsi = (raw: string): string => raw.replace(ANSI, '');
-
-/** Primera URL local de una línea del log, lista para abrir. */
-function localUrlIn(raw: string): string | null {
-  for (const m of stripRunAnsi(raw).matchAll(URL_RE)) {
-    const { href } = cleanUrl(m[0]);
-    if (LOCAL_URL.test(href)) return href.replace(/\/$/, '');
-  }
-  return null;
 }
 
 /** Convierte los colores ANSI básicos (SGR) en spans y las URLs en enlaces; el resto de secuencias de escape se descarta. */
@@ -791,7 +795,6 @@ function appendRunLines(run: RunState, lines: RunLine[], skipped: number): void 
     const line = runLineEl(l);
     if (q && !(line.textContent ?? '').toLowerCase().includes(q)) line.hidden = true;
     frag.append(line);
-    if (!run.url && l.s !== 'sys') run.url = localUrlIn(l.t);
   }
   el.append(frag);
   const extra = el.childElementCount - MAX_DOM_LINES;
@@ -854,7 +857,7 @@ function renderRunLog(run: RunState): HTMLElement {
     h('button', { class: cls, disabled: busy || !!(i?.running && i.stopping), title, onclick: () => void runProcess(run.path, name, action) }, withIcon(ic, label));
   const copyBtn = h('button', { title: 'Copia el log visible (con el filtro aplicado)' }, withIcon('copy', 'Copiar'));
   copyBtn.addEventListener('click', () => copyRunLog(run, copyBtn));
-  const showUrl = i?.running && run.url;
+  const url = i?.running ? i.url : null;
   return h('div', { class: 'graph-wrap' },
     h('div', { class: 'runbar' },
       h('div', { class: 'runbar-l' },
@@ -862,8 +865,8 @@ function renderRunLog(run: RunState): HTMLElement {
         runStatus(i),
         h('code', { class: 'rcmd', title: 'Comando' }, i?.runCommand ?? i?.command ?? '')),
       h('div', { class: 'runbar-r' },
-        showUrl ? h('a', { class: 'btnlink ropen', href: run.url!, target: '_blank', rel: 'noopener noreferrer', title: 'Abrir ' + run.url + ' en tu navegador' },
-          withIcon('external-link', 'Abrir ' + run.url!.replace(/^https?:\/\//, ''))) : null,
+        url ? h('a', { class: 'btnlink ropen', href: url, target: '_blank', rel: 'noopener noreferrer', title: 'Abrir ' + url + ' en tu navegador' },
+          withIcon('external-link', 'Abrir ' + url.replace(/^https?:\/\//, ''))) : null,
         i?.running
           ? [ctl('rotate-cw', 'Reiniciar', 'Detiene y vuelve a lanzar el proceso', 'run-restart'), ctl('square', 'Detener', 'Cierra el proceso y todos sus hijos', 'run-stop', 'danger')]
           : i?.command ? ctl('play', 'Iniciar', 'Ejecuta: ' + i.command, 'run-start', 'primary') : null)),
@@ -872,7 +875,8 @@ function renderRunLog(run: RunState): HTMLElement {
       h('span', { id: 'run-count', class: 'rcount' }),
       h('span', { class: 'spacer' }),
       copyBtn,
-      h('button', { title: 'Borra el log', onclick: () => { run.el.replaceChildren(); void act('Limpiar', 'run-clear', null).then(() => pollRun()); } }, withIcon('trash', 'Limpiar'))),
+      h('button', { title: 'Borra el log', onclick: () => { run.el.replaceChildren(); void act('Limpiar', 'run-clear', null).then(() => pollRun()); } }, withIcon('trash', 'Limpiar')),
+      h('button', { title: 'Cambiar el comando con el que arranca este proyecto', onclick: () => { const el = document.getElementById('run-cmd') as HTMLInputElement | null; el?.focus(); el?.select(); } }, withIcon('settings', 'Configurar'))),
     log);
 }
 
@@ -898,13 +902,21 @@ function runTab(s: RepoStatus): HTMLElement {
   const sync = (): void => { const dirty = input.value.trim() !== saved; save.disabled = !dirty; reset.disabled = !dirty; };
   input.addEventListener('input', () => { run.cmd = input.value; sync(); });
   sync();
-  return h('div', { class: 'tabbody' },
-    h('div', { class: 'inline' }, input, save, reset),
-    i?.suggested && i.suggested !== saved
-      ? h('div', { class: 'bsub' }, 'Sugerido: ', h('a', { href: '#', class: 'mono', onclick: (e: Event) => { e.preventDefault(); run.cmd = i.suggested; renderMain(); } }, i.suggested)) : null,
-    h('div', { class: 'clean' }, i?.running
-      ? `En ejecución desde ${ago(i.startedAt ?? Date.now())} · PID ${i.pid}. Controla el proceso desde la barra sobre el log o desde la lista de repos. Los procesos se cierran al salir de la app.`
-      : `Inicia el proceso con Iniciar (sobre el log o en la lista de repos). Se ejecuta en ${s.branch ? 'la carpeta del repo' : '—'} con tu shell. Las direcciones que imprima (p. ej. localhost:3000) se pueden abrir con un clic.`));
+  input.classList.add('mono');
+  return h('div', { class: 'tabbody runcfg' },
+    h('h4', { class: 'cfg-t' }, icon('settings', 14), 'Cómo arrancar este proyecto'),
+    h('label', { class: 'cfg-l', for: 'run-cmd' }, 'Comando'),
+    input,
+    i?.suggested && i.suggested !== (run.cmd ?? saved).trim()
+      ? h('button', { class: 'linkish cfg-sug', title: 'Detectado en package.json', onclick: () => { run.cmd = i.suggested; renderMain(); document.getElementById('run-cmd')?.focus(); } }, `Usar el sugerido: ${i.suggested}`) : null,
+    h('div', { class: 'cbtns' }, save, reset),
+    h('dl', { class: 'cfg-info' },
+      h('dt', null, 'Carpeta'), h('dd', { class: 'mono', title: s.branch ? cur() : '' }, cur()),
+      h('dt', null, 'Estado'), h('dd', null, i?.running ? `En ejecución desde ${ago(i.startedAt ?? Date.now())} (PID ${i.pid})` : 'Detenido'),
+      i?.url ? [h('dt', null, 'Dirección'), h('dd', null, h('a', { class: 'rlink', href: i.url, target: '_blank', rel: 'noopener noreferrer' }, i.url))] : null),
+    h('div', { class: 'chelp' },
+      'Se ejecuta en la carpeta del repo con tu shell, como en una terminal. Las direcciones que imprima (p. ej. localhost:3000) se abren con un clic. ',
+      'Los procesos se cierran al salir de la app; no reciben teclado.'));
 }
 
 function resetRunCommand(run: RunState): void {
@@ -935,7 +947,7 @@ async function loadEnvFiles(): Promise<void> {
     const r = await api<{ files: EnvFile[] }>('/api/env-files?' + qs({ path: p }));
     if (state.current !== p) return;
     state.envFiles = r.files;
-  } catch (e) { showMsg('No se pudieron listar los .env:\n' + errMsg(e)); state.envFiles = []; }
+  } catch (e) { showMsg('No se pudieron listar los .env:\n' + errMsg(e), hintOf(e)); state.envFiles = []; }
   if (state.tab === 'env') renderMain();
 }
 
@@ -958,7 +970,7 @@ async function saveEnv(): Promise<void> {
     const r = await api<EnvContent>('/api/env-save', { method: 'POST', body: { path: cur(), file: e.file, content: e.content } });
     state.env = { file: r.file, original: r.content, content: r.content, ignored: r.ignored };
     void loadEnvFiles();
-  } catch (err) { showMsg('Guardar falló:\n' + errMsg(err)); }
+  } catch (err) { showMsg('Guardar falló:\n' + errMsg(err), hintOf(err)); }
   state.busy = false;
   renderMain();
 }
@@ -1055,9 +1067,9 @@ async function deleteBranch(b: Branch): Promise<void> {
   catch (e) {
     if (/not fully merged/.test(errMsg(e))) {
       if (confirm(`"${b.name}" tiene commits que no están en ninguna otra rama.\n¿Eliminarla de todos modos? Esos commits se perderán.`)) {
-        try { await call(true); } catch (e2) { showMsg('Eliminar falló:\n' + errMsg(e2)); }
+        try { await call(true); } catch (e2) { showMsg('Eliminar falló:\n' + errMsg(e2), hintOf(e2)); }
       }
-    } else showMsg('Eliminar falló:\n' + errMsg(e));
+    } else showMsg('Eliminar falló:\n' + errMsg(e), hintOf(e));
   }
   await refreshAll();
 }
@@ -1245,6 +1257,52 @@ function ago(ms: number): string {
     d.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' });
 }
 
+// Historial: «Mi rama» (rama actual y su rama del servidor) o «Todas». Se recuerda entre sesiones.
+let graphScope: 'current' | 'all' = (() => { try { return localStorage.getItem('bv.scope') === 'current' ? 'current' : 'all'; } catch { return 'all'; } })();
+function setGraphScope(v: 'current' | 'all'): void {
+  if (graphScope === v) return;
+  graphScope = v;
+  try { localStorage.setItem('bv.scope', v); } catch { /* sin localStorage */ }
+  void loadRepo();
+}
+
+/** «hace 5 min», «hace 3 h», «ayer 15:36», «lun 10:20» (esta semana) o «2 dic» / «2 dic 2025». */
+function relTime(ms: number): string {
+  const d = new Date(ms), now = new Date();
+  const s = (now.getTime() - ms) / 1000;
+  if (s < 60) return 'hace un momento';
+  if (s < 3600) return `hace ${Math.floor(s / 60)} min`;
+  const time = d.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' });
+  const day = (x: Date): number => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((day(now) - day(d)) / 86400000);
+  if (days === 0) return `hace ${Math.floor(s / 3600)} h`;
+  if (days === 1) return `ayer ${time}`;
+  if (days < 7) return `${d.toLocaleDateString('es', { weekday: 'short' })} ${time}`;
+  return d.toLocaleDateString('es', d.getFullYear() === now.getFullYear() ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+const dayKey = (ms: number): string => new Date(ms).toDateString();
+function dayLabel(ms: number): string {
+  const days = Math.round((new Date(new Date().toDateString()).getTime() - new Date(dayKey(ms)).getTime()) / 86400000);
+  if (days === 0) return 'Hoy';
+  if (days === 1) return 'Ayer';
+  return new Date(ms).toLocaleDateString('es', { weekday: 'long', day: 'numeric', month: 'long' });
+}
+
+const TYPE_RE = /^([a-z]+)(?:\(([^)]*)\))?(!)?:\s+(.*)$/;
+const KNOWN_TYPES = new Set(COMMIT_TYPES.map(([t]) => t));
+/** El tipo de Conventional Commits como etiqueta de color y el resto del mensaje aparte. */
+function subjectEl(subject: string): HTMLElement {
+  const m = TYPE_RE.exec(subject);
+  if (!m || !KNOWN_TYPES.has(m[1]!)) return h('span', { class: 'subj' }, subject);
+  const [, type, scope, bang, rest] = m;
+  const desc = COMMIT_TYPES.find(([t]) => t === type)?.[1] ?? '';
+  return h('span', { class: 'subj' },
+    h('span', { class: 'ctag t-' + type, title: desc + (bang ? ' · cambio incompatible' : '') }, type + (bang ? '!' : '')),
+    scope ? h('span', { class: 'cscope' }, scope) : null,
+    h('span', { class: 'srest' }, rest));
+}
+
 function renderGraph(g: GraphData): HTMLElement {
   const width = PAD * 2 + Math.max(g.maxCols, 2) * LANE;
   const x = (i: number): number => PAD + i * LANE;
@@ -1274,19 +1332,27 @@ function renderGraph(g: GraphData): HTMLElement {
     if (r.parents.length > 1) nodeLayer.append(svg('circle', { cx, cy: ym, r: 1.8, fill: 'var(--bg)' }));
   });
 
-  const rows = h('div', { class: 'rows' }, g.rows.map((r) => h('div', { class: 'crow ' + r.state, title: r.hash, onclick: () => void openCommit(r.hash) },
-    r.refs.map((f) => h('span', { class: 'badge ' + (f.type === 'branch' ? (f.current ? 'cur' : 'branch') : f.type === 'head' ? 'cur' : f.type) }, f.type === 'tag' ? '🏷 ' + f.name : f.name)),
-    h('span', { class: 'subj' }, r.subject),
-    h('span', { class: 'meta' }, h('span', null, r.author), h('span', null, ago(r.time)), h('span', { class: 'mono' }, r.hash.slice(0, 7))))));
+  // Cada fila mide lo mismo que su tramo del grafo (SVG): el cambio de día se marca con una línea y una etiqueta, sin filas extra.
+  const rows = h('div', { class: 'rows' }, g.rows.map((r, n) => {
+    const newDay = n === 0 || dayKey(g.rows[n - 1]!.time) !== dayKey(r.time);
+    return h('div', { class: 'crow ' + r.state + (newDay && n > 0 ? ' newday' : ''), title: `${r.hash}\n${r.author} · ${ago(r.time)}`, onclick: () => void openCommit(r.hash) },
+      newDay ? h('span', { class: 'daytag' }, dayLabel(r.time)) : null,
+      r.refs.map((f) => h('span', { class: 'badge ' + (f.type === 'branch' ? (f.current ? 'cur' : 'branch') : f.type === 'head' ? 'cur' : f.type) }, f.type === 'tag' ? '🏷 ' + f.name : f.name)),
+      subjectEl(r.subject),
+      h('span', { class: 'meta' }, h('span', { class: 'author' }, r.author), h('span', { class: 'when' }, relTime(r.time)), h('span', { class: 'mono hash' }, r.hash.slice(0, 7))));  // el hash se oculta si no cabe (sigue en el tooltip)
+  }));
 
   const hasRemote = g.remotes.length > 0;
   const legend = h('div', { class: 'legend' },
-    h('span', { class: 'lg-t' }, 'Puntos del historial:'),
     h('span', { title: 'Commits que existen en esta computadora pero no en el servidor, contando todas las ramas' },
-      h('span', { class: 'lg up' }, '◉'), ' Solo en tu computadora', hasRemote && g.counts.unpushed ? ` (${g.counts.unpushed} en todas las ramas)` : ''),
+      h('span', { class: 'lg up' }, '◉'), ' Solo en tu computadora', hasRemote && g.counts.unpushed ? ` (${g.counts.unpushed})` : ''),
     hasRemote ? h('span', { title: 'Commits que ya están en el servidor pero aún no traes, contando todas las ramas' },
       h('span', { class: 'lg down' }, '◌'), ' Solo en el servidor', g.counts.unpulled ? ` (${g.counts.unpulled})` : '') : null,
-    h('span', null, h('span', { class: 'lg' }, '●'), hasRemote ? ' En ambos' : ' Commit'));
+    h('span', null, h('span', { class: 'lg' }, '●'), hasRemote ? ' En ambos' : ' Commit'),
+    h('span', { class: 'spacer' }),
+    h('span', { class: 'seg', role: 'group', 'aria-label': 'Qué ramas mostrar' },
+      h('button', { class: graphScope === 'current' ? 'on' : '', 'aria-pressed': String(graphScope === 'current'), title: 'Solo tu rama actual y su rama del servidor', onclick: () => setGraphScope('current') }, 'Mi rama'),
+      h('button', { class: graphScope === 'all' ? 'on' : '', 'aria-pressed': String(graphScope === 'all'), title: 'Todas las ramas, locales y del servidor', onclick: () => setGraphScope('all') }, 'Todas')));
 
   return h('div', { class: 'graph-wrap' }, legend,
     h('div', { class: 'graph-scroll' }, root, rows),
@@ -1347,7 +1413,7 @@ async function boardAction(r: RepoEntry, action: 'fetch' | 'pull' | 'push'): Pro
   if (state.boardBusy.includes(r.path)) return;
   state.boardBusy.push(r.path); renderMain();
   try { await api('/api/' + action, { method: 'POST', body: { path: r.path } }); }
-  catch (e) { showMsg(`${r.name}: ${action} falló:\n${errMsg(e)}`); }
+  catch (e) { showMsg(`${r.name}: ${action} falló:\n${errMsg(e)}`, hintOf(e)); }
   state.boardBusy = state.boardBusy.filter((x) => x !== r.path);
   await loadRepos().catch(() => {});
   renderMain();
@@ -1369,30 +1435,40 @@ function renderBoard(): void {
   const check = h('input', { type: 'checkbox', checked: state.boardOnlyPending, onchange: (e: Event) => { state.boardOnlyPending = (e.target as HTMLInputElement).checked; renderMain(); } });
   const head = h('div', { class: 'head' },
     h('h2', null, 'Tablero'),
-    h('span', { class: 'path' }, `${all.length} repos · ${nDirty} con cambios · ${nUp} por subir · ${nDown} por bajar`),
+    h('span', { class: 'path' }, `${all.length} repos · ${nDirty} con cambios sin commit · ${nUp} con commits por subir · ${nDown} con commits por traer`),
     h('span', { class: 'spacer' }),
     h('label', { class: 'chk inl' }, check, ' Solo con pendientes'),
-    h('button', { onclick: () => void fetchEveryRepo(), disabled: state.boardBusy.length > 0, title: 'git fetch en todos los repos' }, 'Fetch todos'),
+    h('button', { onclick: () => void fetchEveryRepo(), disabled: state.boardBusy.length > 0, title: 'git fetch en todos los repos' }, withIcon('refresh-cw', 'Buscar cambios en todos')),
     h('button', { onclick: () => toggleBoard(), title: 'Cerrar el tablero (Esc)' }, 'Cerrar'));
   const cell = (cls: string, ...k: Kid[]): HTMLElement => h('td', { class: cls }, ...k);
   const body = rows.map((r) => {
     const busy = state.boardBusy.includes(r.path);
-    if ('error' in r) return h('tr', { class: 'err' }, cell('', h('b', null, r.name)), h('td', { colspan: 5, class: 'ind err' }, '⚠ ', r.error.split('\n')[0]));
+    if ('error' in r) return h('tr', { class: 'err' }, cell('', h('b', null, r.name)), h('td', { colspan: 6, class: 'ind err' }, '⚠ ', r.error.split('\n')[0]));
     const clean = !pending(r);
-    return h('tr', { class: 'brd', onclick: () => { state.board = false; void selectRepo(r.path); } },
+    // Estado en palabras: qué tiene pendiente este repo frente al servidor.
+    const state_ = r.conflicts ? h('span', { class: 'ind err' }, `⚠ ${r.conflicts} en conflicto`)
+      : clean ? h('span', { class: 'ok' }, '✓ Al día')
+      : !r.hasUpstream ? h('span', { class: 'ind up', title: 'La rama no está conectada con una rama del servidor (sin publicar o sin remoto)' }, 'Sin rama en el servidor')
+      : r.ahead && r.behind ? h('span', { class: 'ind up' }, 'Cambios en los dos lados')
+      : r.behind ? h('span', { class: 'ind down' }, 'Hay cambios por traer')
+      : r.ahead ? h('span', { class: 'ind up' }, 'Hay commits por subir')
+      : h('span', { class: 'ind dirty' }, 'Cambios sin commit');
+    return h('tr', { class: 'brd' + (clean ? '' : ' pend'), onclick: () => { state.board = false; void selectRepo(r.path); } },
       cell('', h('b', null, r.name), h('div', { class: 'path mono' }, r.path)),
-      cell('mono', r.branch ?? '—'),
-      cell('n', r.changes ? h('span', { class: 'ind dirty' }, [icon('dot', 10), String(r.changes)]) : clean ? h('span', { class: 'ok' }, '✓') : '',
-        r.conflicts ? h('span', { class: 'ind err', title: 'Archivos en conflicto' }, ` ⚠${r.conflicts}`) : null),
-      cell('n', r.ahead ? h('span', { class: 'ind up' }, [icon('arrow-up', 12), String(r.ahead)]) : ''),
-      cell('n', r.behind ? h('span', { class: 'ind down' }, [icon('arrow-down', 12), String(r.behind)]) : ''),
+      cell('mono', r.branch ?? '—', r.running ? [' ', runChip(r)] : null),
+      cell('', state_),
+      cell('n', r.changes ? h('span', { class: 'ind dirty' }, String(r.changes)) : h('span', { class: 'zero' }, '—')),
+      cell('n', r.ahead ? h('span', { class: 'ind up' }, [icon('arrow-up', 12), String(r.ahead)]) : h('span', { class: 'zero' }, '—')),
+      cell('n', r.behind ? h('span', { class: 'ind down' }, [icon('arrow-down', 12), String(r.behind)]) : h('span', { class: 'zero' }, '—')),
       h('td', { class: 'acts', onclick: (e: Event) => e.stopPropagation() },
-        h('button', { class: 'mini', disabled: busy, onclick: () => void boardAction(r, 'fetch') }, busy ? '…' : 'Fetch'),
-        h('button', { class: 'mini', disabled: busy || !r.behind || !r.hasUpstream, onclick: () => void boardAction(r, 'pull'), title: 'git pull --ff-only' }, 'Pull'),
-        h('button', { class: 'mini', disabled: busy || !r.ahead, onclick: () => void boardAction(r, 'push') }, 'Push')));
+        h('button', { class: 'mini', disabled: busy, onclick: () => void boardAction(r, 'fetch'), title: 'git fetch: revisa si hay cambios nuevos en el servidor' }, busy ? '…' : 'Revisar'),
+        h('button', { class: 'mini', disabled: busy || !r.behind || !r.hasUpstream, onclick: () => void boardAction(r, 'pull'), title: 'git pull --ff-only' }, 'Traer'),
+        h('button', { class: 'mini', disabled: busy || !r.ahead, onclick: () => void boardAction(r, 'push'), title: 'git push' }, 'Subir')));
   });
   const table = h('table', { class: 'board' },
-    h('thead', null, h('tr', null, h('th', null, 'Repo'), h('th', null, 'Rama'), h('th', { class: 'n' }, 'Cambios'), h('th', { class: 'n' }, 'Subir'), h('th', { class: 'n' }, 'Bajar'), h('th', null, ''))),
+    h('thead', null, h('tr', null, h('th', null, 'Repo'), h('th', null, 'Rama'), h('th', null, 'Estado'),
+      h('th', { class: 'n', title: 'Archivos modificados sin commit' }, 'Sin commit'), h('th', { class: 'n', title: 'Commits que aún no subes' }, 'Por subir'),
+      h('th', { class: 'n', title: 'Commits nuevos en el servidor' }, 'Por traer'), h('th', null, ''))),
     h('tbody', null, body));
   paint(head, h('div', { class: 'boardwrap' }, rows.length ? table : h('div', { class: 'clean' }, state.repos.length ? '✓ Todo al día' : 'Agrega un repo con el botón + para empezar.')));
 }
@@ -1451,7 +1527,7 @@ async function checkUpdate(): Promise<void> {
 const updatesBox = $<HTMLInputElement>('#set-updates');
 api<Settings>('/api/settings').then((s) => { updatesBox.checked = s.checkUpdates; }, () => { /* se queda como está */ });
 updatesBox.onchange = async () => {
-  try { await api<Settings>('/api/settings', { method: 'POST', body: { checkUpdates: updatesBox.checked } }); } catch (e) { showMsg(errMsg(e)); }
+  try { await api<Settings>('/api/settings', { method: 'POST', body: { checkUpdates: updatesBox.checked } }); } catch (e) { showMsg(errMsg(e), hintOf(e)); }
   await checkUpdate();
 };
 void checkUpdate();

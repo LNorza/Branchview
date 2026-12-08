@@ -24,12 +24,27 @@ interface Proc {
   signal: string | null;
   lines: RunLine[];
   nextId: number;
+  /** Primera dirección local que imprimió el proceso (p. ej. http://localhost:3000), para abrirla con un clic. */
+  url: string | null;
   pending: { out: string; err: string };
   done: Promise<void>;
 }
 const procs = new Map<string, Proc>();
 
+// eslint-disable-next-line no-control-regex
+const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b./g;
+const LOCAL_URL = /\b(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):\d{2,5}(?:\/[^\s"'<>`]*)?/;
+
+/** Primera dirección local de una línea de log, lista para abrir (con esquema, sin «/» final, 0.0.0.0 → localhost). */
+export function localUrlIn(line: string): string | null {
+  const m = LOCAL_URL.exec(line.replace(ANSI, ''));
+  if (!m) return null;
+  const text = m[0].replace(/[.,;:!?)\]}'"]+$/, '');
+  return (/^https?:\/\//.test(text) ? text : 'http://' + text).replace(/^(https?:\/\/)0\.0\.0\.0\b/, '$1localhost').replace(/\/$/, '');
+}
+
 function push(p: Proc, s: RunLine['s'], text: string): void {
+  if (!p.url && s !== 'sys') p.url = localUrlIn(text);
   p.lines.push({ id: p.nextId++, s, t: text.length > MAX_LINE ? text.slice(0, MAX_LINE) + '…' : text });
   if (p.lines.length > MAX_LINES + TRIM_SLACK) p.lines.splice(0, p.lines.length - MAX_LINES);
 }
@@ -52,6 +67,8 @@ export function suggest(repo: string): string | null {
 }
 
 export const isRunning = (repo: string): boolean => procs.get(repo)?.running === true;
+/** Dirección local del proceso en ejecución, si ya la imprimió. */
+export const runningUrl = (repo: string): string | null => { const p = procs.get(repo); return p?.running ? p.url : null; };
 
 export function info(repo: string, saved: string): RunInfo {
   const p = procs.get(repo);
@@ -63,6 +80,7 @@ export function info(repo: string, saved: string): RunInfo {
     code: p && !p.running ? p.code : null,
     signal: p && !p.running ? p.signal : null,
     runCommand: p?.command ?? null,
+    url: p?.running ? p.url : null,
     command: saved,
     suggested: suggest(repo),
   };
@@ -97,7 +115,7 @@ export function start(repo: string, command: string): void {
   let resolveDone!: () => void;
   const p: Proc = {
     child, command, startedAt: Date.now(), running: true, stopping: false, code: null, signal: null,
-    lines: [], nextId: 1, pending: { out: '', err: '' }, done: new Promise((r) => { resolveDone = r; }),
+    lines: [], nextId: 1, url: null, pending: { out: '', err: '' }, done: new Promise((r) => { resolveDone = r; }),
   };
   procs.set(repo, p);
   push(p, 'sys', `$ ${command}`);

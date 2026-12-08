@@ -44,6 +44,10 @@ function buildMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+function isWebUrl(target: string): boolean {
+  try { return ['http:', 'https:'].includes(new URL(target).protocol); } catch { return false; }
+}
+
 function createWindow(url: string): void {
   const origin = new URL(url).origin;
   win = new BrowserWindow({
@@ -53,9 +57,10 @@ function createWindow(url: string): void {
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   // Solo se muestra nuestra propia interfaz: sin ventanas nuevas ni navegación a otros sitios.
-  // Único enlace externo permitido: la página de descargas en github.com, que se abre en el navegador del sistema.
+  // Los enlaces http(s) (descargas en GitHub, direcciones que imprime un proceso en Run como localhost:3000)
+  // se abren en el navegador predeterminado del sistema; cualquier otro esquema (file:, javascript:…) se descarta.
   win.webContents.setWindowOpenHandler(({ url: target }) => {
-    if (target.startsWith('https://github.com/')) void shell.openExternal(target);
+    if (isWebUrl(target)) void shell.openExternal(target);
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e, target) => { if (new URL(target).origin !== origin) e.preventDefault(); });

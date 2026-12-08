@@ -5,7 +5,13 @@ interface DiffState extends PatchState { file: string; kind: DiffKind }
 interface SearchView { q: string; hits?: SearchHit[]; loading?: boolean; error?: string }
 interface CommitView { from: 'graph' | 'search'; hash: string; detail?: CommitDetail; error?: string; file?: CommitFile; patch: PatchState | null }
 interface EnvEdit { file: string; original: string; content: string; ignored: boolean; loading?: boolean; error?: string }
-interface RunState { path: string; el: HTMLElement; since: number; info: RunInfo | null; cmd: string | null; stick: boolean; scroll: number }
+interface RunState {
+  path: string; el: HTMLElement; since: number; info: RunInfo | null; cmd: string | null; stick: boolean; scroll: number;
+  /** Primera URL local que imprimió el proceso (p. ej. http://localhost:3000): se ofrece abrirla en el navegador. */
+  url: string | null;
+  filter: string;
+  filterEl: HTMLInputElement;
+}
 interface AppState {
   repos: RepoEntry[];
   current: string | null;
@@ -122,6 +128,9 @@ const ICONS: Record<string, string> = {
   'arrow-down': '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
   'arrow-left': '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
   dot: '<circle cx="12" cy="12" r="5" fill="currentColor"/>',
+  'external-link': '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+  trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
 };
 function icon(name: string, size = 14): SVGSVGElement {
   const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -203,14 +212,19 @@ function sidebarRunControls(r: RepoSummary): HTMLElement {
     btn('play', 'Iniciar: ' + r.command, () => void sidebarRun(r, 'run-start'), 'go'));
 }
 
-async function sidebarRun(r: RepoSummary, action: 'run-start' | 'run-stop' | 'run-restart'): Promise<void> {
-  if (runBusy.has(r.path)) return;
-  runBusy.add(r.path); renderSidebar();
-  try { await api('/api/' + action, { method: 'POST', body: { path: r.path } }); }
-  catch (e) { showMsg(`${r.name}: ${errMsg(e)}`); }
-  runBusy.delete(r.path);
+const sidebarRun = (r: RepoSummary, action: RunAction): Promise<void> => runProcess(r.path, r.name, action);
+
+type RunAction = 'run-start' | 'run-stop' | 'run-restart';
+/** Inicia, detiene o reinicia el proceso de un repo (desde la lista lateral o desde la barra del log). */
+async function runProcess(path: string, name: string, action: RunAction): Promise<void> {
+  if (runBusy.has(path)) return;
+  runBusy.add(path); renderSidebar();
+  if (state.run?.path === path && state.view === 'run') renderMain();
+  try { await api('/api/' + action, { method: 'POST', body: { path } }); }
+  catch (e) { showMsg(`${name}: ${errMsg(e)}`); }
+  runBusy.delete(path);
   await loadRepos().catch(() => { /* se reintenta en el siguiente ciclo */ });
-  if (state.run?.path === r.path) void pollRun();
+  if (state.run?.path === path) { if (state.view === 'run') renderMain(); void pollRun(); }
 }
 
 async function openRunConfig(path: string): Promise<void> {
@@ -443,14 +457,17 @@ function setTab(id: AppState['tab']): void {
   renderMain();
 }
 
-const runKey = (i: RunInfo | null): string => i ? [i.running, i.stopping, i.code, i.signal, i.command, i.suggested].join('|') : '';
+const runKey = (i: RunInfo | null): string => i ? [i.running, i.stopping, i.startedAt, i.code, i.signal, i.command, i.suggested].join('|') : '';
 
 const MAX_DOM_LINES = 2000;
 
 /** El elemento del log se crea una sola vez y se reutiliza en cada repintado: así no se reconstruyen miles de líneas. */
 function newRunState(path: string): RunState {
-  const run: RunState = { path, el: document.createElement('div'), since: 0, info: null, cmd: null, stick: true, scroll: 0 };
+  const filterEl = h('input', { type: 'search', id: 'run-filter', class: 'run-filter', placeholder: 'Filtrar log…', spellcheck: false, 'aria-label': 'Filtrar el log' });
+  const run: RunState = { path, el: document.createElement('div'), since: 0, info: null, cmd: null, stick: true, scroll: 0, url: null, filter: '', filterEl };
   run.el.id = 'run-log'; run.el.className = 'runlog mono';
+  filterEl.addEventListener('input', () => { run.filter = filterEl.value; applyRunFilter(run); });
+  filterEl.addEventListener('keydown', (e) => { if (e.key === 'Escape' && filterEl.value) { e.stopPropagation(); filterEl.value = ''; run.filter = ''; applyRunFilter(run); } });
   run.el.addEventListener('scroll', () => {
     run.scroll = run.el.scrollTop;
     run.stick = run.el.scrollHeight - run.el.scrollTop - run.el.clientHeight < 40;
@@ -472,45 +489,99 @@ async function pollRun(): Promise<void> {
     const r = await api<RunLog>('/api/run?' + qs({ path: run.path, since: run.since }));
     if (state.run !== run) return; // cambió de repo mientras tanto
     if (r.next < run.since) { run.el.replaceChildren(); run.since = 0; } // el servidor reinició: volver a leer todo
-    const before = runKey(run.info);
+    const before = runKey(run.info) + '|' + run.url;
+    if (run.info && r.startedAt !== run.info.startedAt) run.url = null; // proceso nuevo: puede escuchar en otro puerto
     run.info = r;
     if (run.cmd === null) run.cmd = r.command;
     if (r.lines.length || r.skipped) {
       appendRunLines(run, r.lines, r.skipped);
       run.since = r.next;
     }
-    if (runKey(r) !== before) renderMain();
+    if (runKey(r) + '|' + run.url !== before) renderMain();
   } catch { /* servidor ocupado o reiniciando: se reintenta */ }
   finally { runPolling = false; }
 }
 
 const ANSI = /\x1b\[([0-9;]*)m|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b./g;
-/** Convierte los colores ANSI básicos (SGR) en spans; el resto de secuencias de escape se descarta. */
+// URLs en el log: http(s)://… o direcciones locales sin esquema (localhost:3000, 127.0.0.1:8080/api…).
+const URL_RE = /\bhttps?:\/\/[^\s"'<>`]+|\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):\d{2,5}(?:\/[^\s"'<>`]*)?/g;
+const LOCAL_URL = /^https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?(?:\/|$)/;
+
+/** Normaliza una URL encontrada en el log: sin puntuación final, con esquema y 0.0.0.0 → localhost (no se puede abrir). */
+function cleanUrl(raw: string): { text: string; href: string } {
+  const text = raw.replace(/[.,;:!?)\]}'"]+$/, '');
+  const href = (/^https?:\/\//.test(text) ? text : 'http://' + text).replace(/^(https?:\/\/)0\.0\.0\.0\b/, '$1localhost');
+  return { text, href };
+}
+
+const stripRunAnsi = (raw: string): string => raw.replace(ANSI, '');
+
+/** Primera URL local de una línea del log, lista para abrir. */
+function localUrlIn(raw: string): string | null {
+  for (const m of stripRunAnsi(raw).matchAll(URL_RE)) {
+    const { href } = cleanUrl(m[0]);
+    if (LOCAL_URL.test(href)) return href.replace(/\/$/, '');
+  }
+  return null;
+}
+
+/** Convierte los colores ANSI básicos (SGR) en spans y las URLs en enlaces; el resto de secuencias de escape se descarta. */
 function ansi(raw: string): Kid {
   const text = raw.includes('\r') ? raw.slice(raw.lastIndexOf('\r') + 1) || raw.replace(/\r/g, '') : raw; // barras de progreso: gana el último tramo
-  if (!text.includes('\x1b')) return text;
-  const out: Node[] = [];
+  // 1) Tramos de texto con su estilo. Una URL puede venir partida entre colores (Vite pone el puerto en negrita).
+  const segs: { t: string; cls: string }[] = [];
   let fg = '', bold = false, last = 0;
-  const emit = (s: string): void => {
-    if (!s) return;
-    out.push(fg || bold ? h('span', { class: (fg ? 'c' + fg : '') + (bold ? ' cb' : '') }, s) : document.createTextNode(s));
-  };
-  for (const m of text.matchAll(ANSI)) {
-    emit(text.slice(last, m.index));
-    last = m.index + m[0].length;
-    if (m[1] === undefined) continue;
-    const codes = m[1] === '' ? [0] : m[1].split(';').map(Number);
-    for (let i = 0; i < codes.length; i++) {
-      const c = codes[i]!;
-      if (c === 0) { fg = ''; bold = false; }
-      else if (c === 1) bold = true;
-      else if (c === 22) bold = false;
-      else if ((c >= 30 && c <= 37) || (c >= 90 && c <= 97)) fg = String(c);
-      else if (c === 39) fg = '';
-      else if (c === 38 || c === 48) i += codes[i + 1] === 5 ? 2 : codes[i + 1] === 2 ? 4 : 0; // colores de 256/24 bits: se ignoran
+  const push = (t: string): void => { if (t) segs.push({ t, cls: (fg ? 'c' + fg : '') + (bold ? ' cb' : '') }); };
+  if (!text.includes('\x1b')) push(text);
+  else {
+    for (const m of text.matchAll(ANSI)) {
+      push(text.slice(last, m.index));
+      last = m.index + m[0].length;
+      if (m[1] === undefined) continue;
+      const codes = m[1] === '' ? [0] : m[1].split(';').map(Number);
+      for (let i = 0; i < codes.length; i++) {
+        const c = codes[i]!;
+        if (c === 0) { fg = ''; bold = false; }
+        else if (c === 1) bold = true;
+        else if (c === 22) bold = false;
+        else if ((c >= 30 && c <= 37) || (c >= 90 && c <= 97)) fg = String(c);
+        else if (c === 39) fg = '';
+        else if (c === 38 || c === 48) i += codes[i + 1] === 5 ? 2 : codes[i + 1] === 2 ? 4 : 0; // colores de 256/24 bits: se ignoran
+      }
     }
+    push(text.slice(last));
   }
-  emit(text.slice(last));
+  const plain = segs.map((x) => x.t).join('');
+  // 2) Rangos de URLs sobre el texto plano.
+  const links: { a: number; b: number; href: string }[] = [];
+  for (const m of plain.matchAll(URL_RE)) {
+    const { text: t, href } = cleanUrl(m[0]);
+    links.push({ a: m.index, b: m.index + t.length, href });
+  }
+  if (!plain || (!links.length && segs.length === 1 && !segs[0]!.cls)) return plain;
+  // 3) Recorre los tramos cortándolos en los bordes de cada enlace.
+  const out: Node[] = [];
+  let pos = 0, li = 0, anchor: HTMLAnchorElement | null = null;
+  const node = (t: string, cls: string): Node => cls ? h('span', { class: cls }, t) : document.createTextNode(t);
+  for (const seg of segs) {
+    let i = 0;
+    while (i < seg.t.length) {
+      const abs = pos + i;
+      const L = links[li];
+      if (anchor && L && abs >= L.b) { anchor = null; li++; continue; }
+      const cur = links[li];
+      if (!anchor && cur && abs >= cur.a) {
+        anchor = h('a', { class: 'rlink', href: cur.href, target: '_blank', rel: 'noopener noreferrer', title: 'Abrir ' + cur.href + ' en el navegador' });
+        out.push(anchor);
+      }
+      const stop = anchor ? links[li]!.b : cur ? cur.a : Infinity;
+      const end = Math.min(seg.t.length, stop - pos);
+      const piece = seg.t.slice(i, end);
+      if (anchor) anchor.append(node(piece, seg.cls)); else out.push(node(piece, seg.cls));
+      i = end;
+    }
+    pos += seg.t.length;
+  }
   return out;
 }
 
@@ -520,23 +591,93 @@ function appendRunLines(run: RunState, lines: RunLine[], skipped: number): void 
   const el = run.el;
   const frag = document.createDocumentFragment(); // un solo cambio en el DOM por ciclo
   if (skipped) frag.append(runLineEl({ id: 0, s: 'sys', t: `… ${skipped} líneas omitidas (salida demasiado rápida)` }));
-  for (const l of lines) frag.append(runLineEl(l));
+  const q = run.filter.trim().toLowerCase();
+  for (const l of lines) {
+    const line = runLineEl(l);
+    if (q && !(line.textContent ?? '').toLowerCase().includes(q)) line.hidden = true;
+    frag.append(line);
+    if (!run.url && l.s !== 'sys') run.url = localUrlIn(l.t);
+  }
   el.append(frag);
   const extra = el.childElementCount - MAX_DOM_LINES;
   for (let k = 0; k < extra; k++) el.firstElementChild?.remove();
-  if (run.stick) el.scrollTop = el.scrollHeight;
+  if (q) applyRunFilter(run); // mantiene el conteo de coincidencias al llegar líneas nuevas
+  else if (run.stick) el.scrollTop = el.scrollHeight;
+}
+
+/** Oculta las líneas del log que no contienen el texto del filtro. */
+function applyRunFilter(run: RunState): void {
+  const q = run.filter.trim().toLowerCase();
+  let shown = 0;
+  for (const line of Array.from(run.el.children) as HTMLElement[]) {
+    const hide = !!q && !(line.textContent ?? '').toLowerCase().includes(q);
+    line.hidden = hide;
+    if (!hide) shown++;
+  }
+  const count = document.getElementById('run-count');
+  if (count) count.textContent = q ? `${shown} ${shown === 1 ? 'línea' : 'líneas'}` : '';
+  if (!q && run.stick) run.el.scrollTop = run.el.scrollHeight;
+}
+
+/** "3 min", "1 h 05 min"… para el tiempo en ejecución. */
+function elapsed(since: number): string {
+  const s = Math.max(0, Math.floor((Date.now() - since) / 1000));
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`;
+}
+// El tiempo en ejecución se actualiza solo, sin repintar la vista.
+setInterval(() => {
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>('[data-since]'))) el.textContent = elapsed(Number(el.dataset.since));
+}, 1000);
+
+function runStatus(i: RunInfo | null): HTMLElement {
+  if (!i) return h('span', { class: 'rstat' }, 'Cargando…');
+  if (i.running) return h('span', { class: 'rstat on', title: `PID ${i.pid}` }, h('span', { class: 'rdot' }),
+    i.stopping ? 'Deteniendo…' : ['En ejecución · ', h('span', { 'data-since': i.startedAt ?? Date.now() }, elapsed(i.startedAt ?? Date.now()))]);
+  if (!i.runCommand) return h('span', { class: 'rstat' }, h('span', { class: 'rdot' }), 'Detenido');
+  if (i.signal) return h('span', { class: 'rstat' }, h('span', { class: 'rdot' }), `Detenido (${i.signal})`);
+  return i.code === 0
+    ? h('span', { class: 'rstat' }, h('span', { class: 'rdot' }), 'Terminó correctamente')
+    : h('span', { class: 'rstat bad', title: 'Revisa el final del log para ver la causa' }, h('span', { class: 'rdot' }), `Falló (código ${i.code})`);
+}
+
+function copyRunLog(run: RunState, btn: HTMLButtonElement): void {
+  const lines = (Array.from(run.el.children) as HTMLElement[]).filter((l) => !l.hidden).map((l) => l.textContent ?? '');
+  const label = btn.querySelector('span');
+  const done = (t: string): void => { if (label) { label.textContent = t; setTimeout(() => { label.textContent = 'Copiar'; }, 1500); } };
+  navigator.clipboard.writeText(lines.join('\n')).then(() => done('Copiado'), () => done('No se pudo copiar'));
 }
 
 function renderRunLog(run: RunState): HTMLElement {
   const i = run.info;
   const log = run.el;
-  log.dataset.empty = i?.command ? 'Pulsa Iniciar para ejecutar: ' + i.command : 'Configura un comando en el panel de la derecha.';
+  const busy = runBusy.has(run.path);
+  const name = state.repos.find((r) => r.path === run.path)?.name ?? '';
+  log.dataset.empty = i?.command ? 'Pulsa Iniciar para ejecutar: ' + i.command : 'Configura cómo arrancar este proyecto en el panel de la derecha (pestaña Run).';
+  const ctl = (ic: string, label: string, title: string, action: 'run-start' | 'run-stop' | 'run-restart', cls = ''): HTMLElement =>
+    h('button', { class: cls, disabled: busy || !!(i?.running && i.stopping), title, onclick: () => void runProcess(run.path, name, action) }, withIcon(ic, label));
+  const copyBtn = h('button', { title: 'Copia el log visible (con el filtro aplicado)' }, withIcon('copy', 'Copiar'));
+  copyBtn.addEventListener('click', () => copyRunLog(run, copyBtn));
+  const showUrl = i?.running && run.url;
   return h('div', { class: 'graph-wrap' },
-    h('div', { class: 'diff-head' },
-      h('button', { onclick: backToGraph, title: 'Volver al grafo (Esc)' }, withIcon('arrow-left', 'Grafo')),
-      h('strong', { class: 'mono' }, i?.runCommand ?? i?.command ?? 'Run'),
-      i?.running ? h('span', { class: 'pill', title: `PID ${i.pid}` }, i.stopping ? 'deteniendo…' : withIcon('play', 'en ejecución'))
-        : i?.runCommand ? h('span', { class: 'pill up' }, i.signal ? `terminó (${i.signal})` : `terminó (código ${i.code})`) : null),
+    h('div', { class: 'runbar' },
+      h('div', { class: 'runbar-l' },
+        h('button', { onclick: backToGraph, title: 'Volver al historial (Esc)', 'aria-label': 'Volver al historial' }, icon('arrow-left')),
+        runStatus(i),
+        h('code', { class: 'rcmd', title: 'Comando' }, i?.runCommand ?? i?.command ?? '')),
+      h('div', { class: 'runbar-r' },
+        showUrl ? h('a', { class: 'btnlink ropen', href: run.url!, target: '_blank', rel: 'noopener noreferrer', title: 'Abrir ' + run.url + ' en tu navegador' },
+          withIcon('external-link', 'Abrir ' + run.url!.replace(/^https?:\/\//, ''))) : null,
+        i?.running
+          ? [ctl('rotate-cw', 'Reiniciar', 'Detiene y vuelve a lanzar el proceso', 'run-restart'), ctl('square', 'Detener', 'Cierra el proceso y todos sus hijos', 'run-stop', 'danger')]
+          : i?.command ? ctl('play', 'Iniciar', 'Ejecuta: ' + i.command, 'run-start', 'primary') : null)),
+    h('div', { class: 'runtools' },
+      run.filterEl,
+      h('span', { id: 'run-count', class: 'rcount' }),
+      h('span', { class: 'spacer' }),
+      copyBtn,
+      h('button', { title: 'Borra el log', onclick: () => { run.el.replaceChildren(); void act('Limpiar', 'run-clear', null).then(() => pollRun()); } }, withIcon('trash', 'Limpiar'))),
     log);
 }
 
@@ -566,11 +707,9 @@ function runTab(s: RepoStatus): HTMLElement {
     h('div', { class: 'inline' }, input, save, reset),
     i?.suggested && i.suggested !== saved
       ? h('div', { class: 'bsub' }, 'Sugerido: ', h('a', { href: '#', class: 'mono', onclick: (e: Event) => { e.preventDefault(); run.cmd = i.suggested; renderMain(); } }, i.suggested)) : null,
-    h('div', { class: 'runbtns' },
-      h('button', { onclick: () => { run.el.replaceChildren(); void act('Limpiar', 'run-clear', null).then(() => pollRun()); }, title: 'Borra el log' }, 'Limpiar log')),
     h('div', { class: 'clean' }, i?.running
-      ? `En ejecución desde ${ago(i.startedAt ?? Date.now())} · PID ${i.pid}. Detén o reinicia desde la lista de repos (izquierda). Los procesos se cierran al salir de la app.`
-      : `Inicia el proceso con el botón Iniciar en la lista de repos (izquierda). Se ejecuta en ${s.branch ? 'la carpeta del repo' : '—'} con tu shell.`));
+      ? `En ejecución desde ${ago(i.startedAt ?? Date.now())} · PID ${i.pid}. Controla el proceso desde la barra sobre el log o desde la lista de repos. Los procesos se cierran al salir de la app.`
+      : `Inicia el proceso con Iniciar (sobre el log o en la lista de repos). Se ejecuta en ${s.branch ? 'la carpeta del repo' : '—'} con tu shell. Las direcciones que imprima (p. ej. localhost:3000) se pueden abrir con un clic.`));
 }
 
 function resetRunCommand(run: RunState): void {

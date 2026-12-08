@@ -196,3 +196,28 @@ button, .pill, .ind, .badge, a.btnlink { display: inline-flex; align-items: cent
 .r-x { width: 20px; height: 20px; padding: 0; align-items: center; justify-content: center; }
 #repo-list li:hover .r-x { display: inline-flex; }
 button.mini { align-items: center; }
+
+/* ---------- Run: barra de control, herramientas del log y enlaces ---------- */
+.runbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.runbar-l, .runbar-r { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.runbar-r { gap: 6px; }
+.runbar button, .runbar a, .runtools button { white-space: nowrap; }
+.rcmd { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40ch; }
+.rstat { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; padding: 2px 10px; border-radius: 999px; background: var(--bg3); color: var(--dim); white-space: nowrap; }
+.rstat .rdot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+.rstat.on { background: var(--add-bg); color: var(--add); }
+.rstat.on .rdot { animation: rpulse 1.6s ease-in-out infinite; }
+.rstat.bad { background: var(--del-bg); color: var(--del); }
+@keyframes rpulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .rstat.on .rdot { animation: none; } }
+a.btnlink.ropen { padding: 4px 12px; font-size: 13px; }
+a.btnlink.ropen:hover { filter: brightness(1.1); }
+button.danger { color: var(--del); }
+.runtools { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--bg2); }
+.run-filter { width: 240px; font: inherit; font-size: 12px; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; }
+.rcount { font-size: 12px; color: var(--dim); }
+.runtools .spacer { flex: 1; }
+.rl[hidden] { display: none; }
+a.rlink { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+a.rlink span { color: inherit; }
+a.rlink:hover { text-decoration-thickness: 2px; }

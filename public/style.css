@@ -221,3 +221,34 @@ button.danger { color: var(--del); }
 a.rlink { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 a.rlink span { color: inherit; }
 a.rlink:hover { text-decoration-thickness: 2px; }
+
+/* ---------- Barra de estado (sincronización con el servidor) ---------- */
+.syncbar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--bg2); }
+.syncbar .sb-ico { display: inline-flex; width: 32px; height: 32px; border-radius: 50%; align-items: center; justify-content: center; flex: none; background: var(--bg3); color: var(--dim); }
+.syncbar .sb-text { flex: 1; min-width: 0; }
+.syncbar .sb-title { font-weight: 600; font-size: 14px; }
+.syncbar .sb-sub { color: var(--dim); font-size: 12.5px; margin-top: 1px; }
+.syncbar button { white-space: nowrap; }
+.syncbar.ok .sb-ico { background: var(--add-bg); color: var(--add); }
+.syncbar.up .sb-ico, .syncbar.warn .sb-ico { background: var(--warn-bg); color: var(--warn); }
+.syncbar.warn { background: var(--warn-bg); }
+.syncbar.down .sb-ico { background: var(--pull-bg); color: var(--accent); }
+.syncbar.busy .sb-ico svg { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .syncbar.busy .sb-ico svg { animation: none; } }
+button.linkish { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+
+/* ---------- Menú «Más» ---------- */
+details.more-menu { position: relative; }
+details.more-menu > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg2); font-size: 13px; user-select: none; }
+details.more-menu > summary::-webkit-details-marker { display: none; }
+details.more-menu[open] > summary { background: var(--bg3); }
+details.more-menu .menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 300px; padding: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.25); display: flex; flex-direction: column; }
+details.more-menu .mitem { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; border: 0; background: none; text-align: left; padding: 6px 10px; border-radius: 6px; }
+details.more-menu .mitem:hover:not(:disabled) { background: var(--bg3); }
+details.more-menu .mcmd { font-size: 11px; color: var(--dim); }
+
+/* ---------- Leyenda del historial ---------- */
+.legend .lg-t { font-weight: 600; }
+.legend .lg { display: inline-block; width: 1em; text-align: center; }
+.legend .lg.up { color: var(--warn); } .legend .lg.down { color: var(--accent); }

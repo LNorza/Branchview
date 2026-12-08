@@ -99,7 +99,7 @@ export async function status(repo: string): Promise<RepoStatus> {
   const s: RepoStatus = {
     branch: null, oid: null, upstream: null, hasUpstream: false, ahead: 0, behind: 0,
     staged: [], unstaged: [], untracked: [], conflicts: [], merging: false, mergeMessage: null, rebasing: false,
-    fingerprint: '',
+    fetchedAt: null, fingerprint: '',
   };
   const add = (xy: string, file: string, orig?: string): void => {
     if (xy[0] !== '.') s.staged.push({ file, status: xy[0]!, orig });
@@ -142,6 +142,7 @@ export async function status(repo: string): Promise<RepoStatus> {
     } catch { /* sin mensaje */ }
   }
   s.rebasing = fs.existsSync(await gitPath(repo, 'rebase-merge')) || fs.existsSync(await gitPath(repo, 'rebase-apply'));
+  try { s.fetchedAt = fs.statSync(await gitPath(repo, 'FETCH_HEAD')).mtimeMs; } catch { /* nunca se ha hecho fetch */ }
   return s;
 }
 

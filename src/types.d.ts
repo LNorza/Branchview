@@ -18,6 +18,8 @@ export interface RepoStatus {
   mergeMessage: string | null;
   /** Hay un rebase sin terminar (conflictos o a la espera de continuar). */
   rebasing: boolean;
+  /** Última vez que se consultó el remoto (fecha de FETCH_HEAD, ms) o null si nunca. */
+  fetchedAt: number | null;
   /** Cambia cuando cambia algo del estado (archivos, rama, commits): sirve para refrescar solo si hace falta. */
   fingerprint: string;
 }

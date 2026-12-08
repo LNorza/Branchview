@@ -129,6 +129,11 @@ const ICONS: Record<string, string> = {
   'arrow-left': '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
   dot: '<circle cx="12" cy="12" r="5" fill="currentColor"/>',
   'external-link': '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  'chevron-down': '<path d="m6 9 6 6 6-6"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  'cloud-off': '<path d="m2 2 20 20"/><path d="M5.78 5.78A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.31-.2"/><path d="M21.53 16.11A4.5 4.5 0 0 0 17.5 10h-1.79A7 7 0 0 0 10.2 5.27"/>',
+  'cloud-upload': '<path d="M12 13v8"/><path d="M4 14.9A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.5 8.2"/><path d="m8 17 4-4 4 4"/>',
+  loader: '<path d="M21 12a9 9 0 1 1-6.22-8.56"/>',
   copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
   trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
 };
@@ -281,19 +286,12 @@ function renderMain(): void {
   const head = h('div', { class: 'head' },
     h('h2', null, repo ? repo.name : ''),
     h('span', { class: 'pill mono' }, icon('git-branch', 12), h('span', null, s.branch)),
-    s.hasUpstream
-      ? h('span', { class: 'path mono' }, '→ ', s.upstream)
-      : h('span', { class: 'pill up' }, 'sin upstream'),
-    s.ahead ? h('span', { class: 'pill up', title: 'Commits sin subir (push)' }, [icon('arrow-up', 12), `${s.ahead} por subir`]) : null,
-    s.behind ? h('span', { class: 'pill down', title: 'Commits por bajar (pull)' }, [icon('arrow-down', 12), `${s.behind} por bajar`]) : null,
-    h('span', { class: 'path' }, state.current),
+    s.hasUpstream ? h('span', { class: 'path mono', title: 'Rama del servidor con la que se compara' }, '→ ', s.upstream) : null,
+    h('span', { class: 'path', title: state.current ?? '' }, state.current),
     h('span', { class: 'spacer' }),
     searchBox(),
-    h('button', { id: 'btn-fetch', onclick: () => void doFetch(), title: 'git fetch --all --prune: actualiza lo que sabemos del remoto' }, 'Fetch'),
-    h('button', { onclick: () => void act('Pull', 'pull', null, 'Pull…'), disabled: !s.hasUpstream, title: s.hasUpstream ? 'git pull --ff-only: solo avanza si no hay divergencia' : 'La rama no tiene upstream' }, withIcon('arrow-down', s.behind ? `Pull ${s.behind}` : 'Pull')),
-    h('button', { onclick: () => void pullRebase(s), disabled: !s.hasUpstream || s.rebasing || s.merging, title: s.hasUpstream ? 'git pull --rebase: reaplica tus commits locales sobre el upstream (reescribe tus commits sin subir)' : 'La rama no tiene upstream' }, 'Pull --rebase'),
-    h('button', { onclick: () => void act('Push', 'push', null, 'Push…'), disabled: s.hasUpstream && !s.ahead, title: s.hasUpstream ? 'git push' : 'Publica la rama y configura su upstream' }, withIcon('arrow-up', s.ahead ? `Push ${s.ahead}` : 'Push')),
-    h('button', { onclick: () => void refreshAll(), title: 'Releer estado local', 'aria-label': 'Releer estado local' }, icon('refresh-cw')));
+    moreMenu(s),
+    h('button', { onclick: () => void refreshAll(), title: 'Releer el estado local', 'aria-label': 'Releer el estado local' }, icon('refresh-cw')));
 
   const center = state.view === 'commit' && state.commit ? renderCommit(state.commit)
     : state.view === 'search' && state.search ? renderSearch(state.search)
@@ -303,8 +301,8 @@ function renderMain(): void {
   const body = h('div', { class: 'body' }, center, renderPanel(s));
   // Conserva la posición de scroll de las listas al volver a pintar (refrescos, cambio de vista).
   for (const sel of KEEP_SCROLL) { const old = document.querySelector(sel); if (old) state.scrolls[sel] = old.scrollTop; }
-  const banner = mergeBanner(s) ?? rebaseBanner(s);
-  paint(head, ...(banner ? [banner] : []), body);
+  const banner = mergeBanner(s) ?? rebaseBanner(s) ?? syncBar(s, g);
+  paint(head, banner, body);
   for (const sel of KEEP_SCROLL) { const el = document.querySelector(sel); if (el) el.scrollTop = state.scrolls[sel] ?? 0; }
   if (state.view === 'run' && state.run) state.run.el.scrollTop = state.run.stick ? state.run.el.scrollHeight : state.run.scroll; // al reinsertarse el log, el navegador pierde su scroll
 }
@@ -325,13 +323,135 @@ function paint(...nodes: Node[]): void {
   }
 }
 
-async function doFetch(): Promise<void> {
-  const b = $<HTMLButtonElement>('#btn-fetch');
-  b.disabled = true; b.textContent = 'Fetch…';
-  try { await api('/api/fetch', { method: 'POST', body: { path: cur() } }); }
-  catch (e) { showMsg('Fetch falló:\n' + errMsg(e)); }
-  await refreshAll();
+// ---------- Barra de estado y sincronización ----------
+// En lugar de botones con nombres de git, una frase que dice cómo está la rama frente al servidor
+// y un único botón con la acción que toca. Las acciones sueltas siguen en el menú «Más».
+
+/** Qué está haciendo la sincronización ahora mismo (se muestra en la barra), o null. */
+let syncing: string | null = null;
+
+/** "hace 5 min", "hace 2 h", "hace 3 días". */
+function since(ms: number): string {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return 'hace un momento';
+  if (s < 3600) return `hace ${Math.floor(s / 60)} min`;
+  if (s < 86400) return `hace ${Math.floor(s / 3600)} h`;
+  const d = Math.floor(s / 86400);
+  return d === 1 ? 'ayer' : `hace ${d} días`;
 }
+
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+async function doFetch(): Promise<void> {
+  if (state.busy) return;
+  await runSync('Buscando cambios en el servidor…', async () => { await api('/api/fetch', { method: 'POST', body: { path: cur() } }); }, 'Buscar cambios');
+}
+
+/** Ejecuta un paso de sincronización mostrando el progreso en la barra; los errores van al diálogo. */
+async function runSync(text: string, fn: () => Promise<void>, label: string): Promise<boolean> {
+  if (state.busy) return false;
+  state.busy = true; syncing = text; renderMain();
+  let ok = true;
+  try { await fn(); }
+  catch (e) { ok = false; showMsg(`${label} falló:\n${errMsg(e)}`); }
+  state.busy = false; syncing = null;
+  await refreshAll();
+  return ok;
+}
+
+/** Sincronizar: consulta el servidor y, según lo que haya, trae, sube o hace las dos cosas. */
+async function sync(): Promise<void> {
+  const path = cur();
+  const post = (action: string): Promise<unknown> => api('/api/' + action, { method: 'POST', body: { path } });
+  await runSync('Buscando cambios en el servidor…', async () => {
+    await post('fetch');
+    let s = await api<RepoStatus>('/api/status?' + qs({ path }));
+    if (s.ahead && s.behind) {
+      syncing = null; renderMain();
+      if (!confirm(`Tu rama y el servidor tienen cambios distintos:\n· ${plural(s.ahead, 'commit tuyo', 'commits tuyos')} sin subir\n· ${plural(s.behind, 'commit nuevo', 'commits nuevos')} en el servidor\n\nSe traerán los del servidor, tus commits se volverán a aplicar encima (git pull --rebase) y después se subirán.\n¿Continuar?`)) return;
+      syncing = 'Trayendo cambios y reaplicando tus commits…'; renderMain();
+      const r = await api<RebaseResult>('/api/pull-rebase', { method: 'POST', body: { path } });
+      if (r.conflicts) { showMsg('Hay conflictos entre tus cambios y los del servidor.\nResuélvelos en tu editor, márcalos como resueltos (+) y pulsa Continuar rebase en la barra amarilla.'); return; }
+      s = await api<RepoStatus>('/api/status?' + qs({ path }));
+    } else if (s.behind) {
+      syncing = `Trayendo ${plural(s.behind, 'cambio', 'cambios')}…`; renderMain();
+      await post('pull');
+      s = await api<RepoStatus>('/api/status?' + qs({ path }));
+    }
+    if (s.ahead) { syncing = `Subiendo ${plural(s.ahead, 'commit', 'commits')}…`; renderMain(); await post('push'); }
+  }, 'Sincronizar');
+}
+
+function syncBar(s: RepoStatus, g: GraphData): HTMLElement {
+  const dirty = s.staged.length + s.unstaged.length + s.untracked.length;
+  const checked = s.fetchedAt ? `Revisado en el servidor ${since(s.fetchedAt)}` : 'Aún no se ha revisado el servidor';
+  let tone = 'ok', title: string, sub = checked, ic = 'check';
+  let actionBtn: HTMLElement | null = null;
+  const primary = (label: string, iconName: string, tip: string, fn: () => void): HTMLElement =>
+    h('button', { class: 'primary', disabled: state.busy, title: tip, onclick: fn }, withIcon(iconName, label));
+
+  if (!g.remotes.length) {
+    tone = 'info'; ic = 'cloud-off';
+    title = 'Este repo no está conectado a ningún servidor';
+    sub = 'Tus commits solo existen en esta computadora.';
+  } else if (!s.hasUpstream) {
+    tone = 'warn'; ic = 'cloud-upload';
+    title = `La rama «${s.branch}» todavía no está en el servidor`;
+    sub = 'Publícala para respaldarla y que otros puedan verla.';
+    actionBtn = primary('Publicar rama', 'arrow-up', 'git push -u origin HEAD', () => void runSync('Publicando la rama…', async () => { await api('/api/push', { method: 'POST', body: { path: cur() } }); }, 'Publicar'));
+  } else if (s.ahead && s.behind) {
+    tone = 'warn'; ic = 'git-branch';
+    title = `Tu rama y el servidor tienen cambios distintos`;
+    sub = `${plural(s.ahead, 'commit tuyo', 'commits tuyos')} sin subir y ${plural(s.behind, 'commit nuevo', 'commits nuevos')} en el servidor. ${checked}.`;
+    actionBtn = primary('Sincronizar', 'refresh-cw', 'git fetch, git pull --rebase y git push (pide confirmación)', () => void sync());
+  } else if (s.behind) {
+    tone = 'down'; ic = 'arrow-down';
+    title = `Hay ${plural(s.behind, 'cambio nuevo', 'cambios nuevos')} en el servidor`;
+    sub = `Tráelos para trabajar sobre la última versión. ${checked}.`;
+    actionBtn = primary(`Traer ${s.behind}`, 'arrow-down', 'git pull --ff-only', () => void sync());
+  } else if (s.ahead) {
+    tone = 'up'; ic = 'arrow-up';
+    title = `Tienes ${plural(s.ahead, 'commit', 'commits')} sin subir`;
+    sub = `Súbelos para respaldarlos en el servidor. ${checked}.`;
+    actionBtn = primary(`Subir ${s.ahead}`, 'arrow-up', 'git push (antes revisa si hay cambios nuevos en el servidor)', () => void sync());
+  } else {
+    title = 'Todo al día con el servidor';
+    actionBtn = h('button', { disabled: state.busy, title: 'git fetch --all --prune', onclick: () => void sync() }, withIcon('refresh-cw', 'Buscar cambios'));
+  }
+  if (syncing) { title = syncing; sub = 'Espera un momento…'; tone = 'busy'; ic = 'loader'; }
+  const extra = dirty && !syncing
+    ? h('button', { class: 'linkish', onclick: () => setTab('changes'), title: 'Ver los archivos modificados' },
+        `${plural(dirty, 'archivo modificado', 'archivos modificados')} sin commit`)
+    : null;
+  return h('div', { class: 'syncbar ' + tone, role: 'status' },
+    h('span', { class: 'sb-ico' }, icon(ic, 18)),
+    h('div', { class: 'sb-text' }, h('div', { class: 'sb-title' }, title), h('div', { class: 'sb-sub' }, sub, extra ? [' · ', extra] : null)),
+    actionBtn);
+}
+
+/** Acciones sueltas de git, para quien las necesite: el día a día va por la barra de estado. */
+function moreMenu(s: RepoStatus): HTMLElement {
+  const item = (label: string, cmd: string, fn: () => void, disabled = false): HTMLElement =>
+    h('button', { class: 'mitem', disabled: disabled || state.busy, onclick: (e: Event) => { (e.currentTarget as HTMLElement).closest('details')?.removeAttribute('open'); fn(); } },
+      h('span', null, label), h('span', { class: 'mono mcmd' }, cmd));
+  const noUp = !s.hasUpstream;
+  return h('details', { class: 'more-menu' },
+    h('summary', { title: 'Más acciones de git' }, 'Más', icon('chevron-down', 12)),
+    h('div', { class: 'menu' },
+      item('Buscar cambios en el servidor', 'git fetch --all --prune', () => void doFetch()),
+      item('Traer cambios', 'git pull --ff-only', () => void act('Traer', 'pull', null), noUp),
+      item('Traer y reaplicar mis commits', 'git pull --rebase', () => void pullRebase(s), noUp || s.rebasing || s.merging),
+      item(noUp ? 'Publicar rama' : 'Subir commits', noUp ? 'git push -u' : 'git push', () => void act('Subir', 'push', null), !noUp && !s.ahead)));
+}
+// Cierra el menú «Más» al hacer clic fuera o con Esc.
+document.addEventListener('click', (e) => {
+  for (const d of Array.from(document.querySelectorAll('details.more-menu[open]'))) if (!d.contains(e.target as Node)) d.removeAttribute('open');
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  const open = document.querySelector('details.more-menu[open]');
+  if (open) { open.removeAttribute('open'); e.stopImmediatePropagation(); }
+}, true);
 
 // Ejecuta una acción de escritura sobre el repo actual, muestra el error si falla y refresca.
 async function act<T extends object = object>(label: string, action: string, body: object | null, busyText?: string): Promise<T | undefined> {
@@ -1086,10 +1206,12 @@ function renderGraph(g: GraphData): HTMLElement {
 
   const hasRemote = g.remotes.length > 0;
   const legend = h('div', { class: 'legend' },
-    h('span', null, '◉ ', h('b', null, 'Anillo naranja'), ' = commit local sin subir', hasRemote ? ` (${g.counts.unpushed})` : ''),
-    h('span', null, '◌ ', h('b', null, 'Punteado azul'), ' = en el remoto, aún no en local', hasRemote ? ` (${g.counts.unpulled})` : ''),
-    h('span', null, '● Sincronizado'),
-    hasRemote ? null : h('span', { class: 'ind up' }, 'Este repo no tiene remoto configurado'));
+    h('span', { class: 'lg-t' }, 'Puntos del historial:'),
+    h('span', { title: 'Commits que existen en esta computadora pero no en el servidor, contando todas las ramas' },
+      h('span', { class: 'lg up' }, '◉'), ' Solo en tu computadora', hasRemote && g.counts.unpushed ? ` (${g.counts.unpushed} en todas las ramas)` : ''),
+    hasRemote ? h('span', { title: 'Commits que ya están en el servidor pero aún no traes, contando todas las ramas' },
+      h('span', { class: 'lg down' }, '◌'), ' Solo en el servidor', g.counts.unpulled ? ` (${g.counts.unpulled})` : '') : null,
+    h('span', null, h('span', { class: 'lg' }, '●'), hasRemote ? ' En ambos' : ' Commit'));
 
   return h('div', { class: 'graph-wrap' }, legend,
     h('div', { class: 'graph-scroll' }, root, rows),

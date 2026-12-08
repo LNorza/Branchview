@@ -5,14 +5,14 @@
   "main": "dist/electron/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.json && tsc -p tsconfig.client.json",
-    "start": "npm run build && node dist/cli.js",
-    "dev": "npm run build && node --watch dist/cli.js",
+    "start": "pnpm run build && node dist/cli.js",
+    "dev": "pnpm run build && node --watch dist/cli.js",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit",
     "test": "tsc -p tsconfig.json && node scripts/run-tests.js",
-    "prepare": "npm run build",
-    "app": "npm run build && node scripts/run-electron.js",
-    "dist": "npm run build && electron-builder",
-    "dist:dir": "npm run build && electron-builder --dir"
+    "prepare": "pnpm run build",
+    "app": "pnpm run build && node scripts/run-electron.js",
+    "dist": "pnpm run build && electron-builder",
+    "dist:dir": "pnpm run build && electron-builder --dir"
   },
   "engines": {
     "node": ">=18"

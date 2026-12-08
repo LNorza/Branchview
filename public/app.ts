@@ -366,6 +366,7 @@ async function sync(): Promise<void> {
   await runSync('Buscando cambios en el servidor…', async () => {
     await post('fetch');
     let s = await api<RepoStatus>('/api/status?' + qs({ path }));
+    if (!s.hasUpstream) { syncing = 'Publicando la rama…'; renderMain(); await post('push'); return; }
     if (s.ahead && s.behind) {
       syncing = null; renderMain();
       if (!confirm(`Tu rama y el servidor tienen cambios distintos:\n· ${plural(s.ahead, 'commit tuyo', 'commits tuyos')} sin subir\n· ${plural(s.behind, 'commit nuevo', 'commits nuevos')} en el servidor\n\nSe traerán los del servidor, tus commits se volverán a aplicar encima (git pull --rebase) y después se subirán.\n¿Continuar?`)) return;
@@ -470,77 +471,151 @@ async function act<T extends object = object>(label: string, action: string, bod
 // ---------- Cambios ----------
 const STATUS_LABEL: Record<string, string> = { M: 'modificado', A: 'agregado', D: 'eliminado', R: 'renombrado', C: 'copiado', T: 'tipo cambiado', U: 'conflicto', '?': 'sin seguimiento' };
 
-interface HeadBtn { label: string; title: string; fn: () => void }
+// Lista única de archivos con casilla: marcada = entra en el próximo commit (git add), desmarcada = no (git reset).
+// Un archivo con una parte marcada y otra no (staging parcial hecho desde la terminal) se muestra a medias.
+interface ChangeRow { file: string; paths: string[]; status: string; mark: 'on' | 'off' | 'part'; kind: DiffKind }
 
-function section(title: string, files: FileChange[], kind: DiffKind, headBtn?: HeadBtn): HTMLElement | null {
-  if (!files.length) return null;
-  const staged = kind === 'staged';
-  return h('div', { class: 'sec' },
-    h('h4', null, h('span', null, title),
-      h('span', { class: 'sec-r' },
-        headBtn ? h('button', { class: 'mini', onclick: headBtn.fn, title: headBtn.title }, headBtn.label) : null,
-        files.length)),
-    files.map((f) => {
-      const i = f.file.lastIndexOf('/');
-      const dir = i >= 0 ? f.file.slice(0, i + 1) : '';
-      const name = i >= 0 ? f.file.slice(i + 1) : f.file;
-      const st = f.status === '?' ? 'q' : f.status;
-      const paths = f.orig ? [f.file, f.orig] : [f.file]; // en renombrados, también el nombre anterior
-      return h('div', { class: 'file', title: `${f.file} — ${STATUS_LABEL[f.status] || f.status}`, onclick: () => void openDiff(f.file, kind) },
-        h('span', { class: 'st ' + st }, f.status),
-        h('span', { class: 'fn' }, h('span', { class: 'dir' }, dir), name),
-        h('button', {
-          class: 'mini fbtn', title: staged ? 'Quitar de preparados' : 'Preparar (stage)',
-          onclick: (e: Event) => { e.stopPropagation(); void act(staged ? 'Unstage' : 'Stage', staged ? 'unstage' : 'stage', { files: paths }); },
-        }, staged ? '−' : '+'));
-    }));
+const FRIENDLY: Record<string, string> = { M: 'editado', A: 'nuevo', D: 'borrado', R: 'renombrado', C: 'copiado', T: 'tipo cambiado', U: 'conflicto', '?': 'nuevo' };
+
+function changeRows(s: RepoStatus): ChangeRow[] {
+  const rows = new Map<string, ChangeRow>();
+  const paths = (f: FileChange): string[] => (f.orig ? [f.file, f.orig] : [f.file]); // en renombrados, también el nombre anterior
+  for (const f of s.staged) rows.set(f.file, { file: f.file, paths: paths(f), status: f.status, mark: 'on', kind: 'staged' });
+  for (const f of s.unstaged) {
+    const r = rows.get(f.file);
+    if (r) { r.mark = 'part'; r.kind = 'unstaged'; } else rows.set(f.file, { file: f.file, paths: paths(f), status: f.status, mark: 'off', kind: 'unstaged' });
+  }
+  for (const f of s.untracked) {
+    const r = rows.get(f.file); // p. ej. «git rm --cached»: borrado preparado y el archivo sigue en disco
+    if (r) r.mark = 'part'; else rows.set(f.file, { file: f.file, paths: [f.file], status: '?', mark: 'off', kind: 'untracked' });
+  }
+  return [...rows.values()].sort((a, b) => a.file.localeCompare(b.file));
 }
 
-function commitBox(s: RepoStatus): HTMLElement {
-  const n = s.staged.length;
+function fileName(file: string): Kid[] {
+  const i = file.lastIndexOf('/');
+  return [h('span', { class: 'dir' }, i >= 0 ? file.slice(0, i + 1) : ''), i >= 0 ? file.slice(i + 1) : file];
+}
+
+function changeRow(r: ChangeRow): HTMLElement {
+  const box = h('input', {
+    type: 'checkbox', checked: r.mark === 'on', 'aria-label': `Incluir ${r.file} en el commit`,
+    title: r.mark === 'part' ? 'Solo una parte de este archivo está incluida: márcalo para incluirlo completo' : r.mark === 'on' ? 'Se incluirá en el commit (clic para quitarlo)' : 'Clic para incluirlo en el commit',
+    onclick: (e: Event) => e.stopPropagation(),
+    onchange: () => void act(r.mark === 'on' ? 'Quitar del commit' : 'Incluir en el commit', r.mark === 'on' ? 'unstage' : 'stage', { files: r.paths }),
+  });
+  box.indeterminate = r.mark === 'part';
+  const sel = state.view === 'diff' && state.diff?.file === r.file;
+  const st = r.status === '?' ? 'q' : r.status;
+  return h('div', { class: 'file crow-file' + (sel ? ' sel' : '') + (r.mark !== 'off' ? ' on' : ''), title: `${r.file} — ${FRIENDLY[r.status] ?? r.status}. Clic para ver los cambios.`, onclick: () => void openDiff(r.file, r.kind) },
+    box,
+    h('span', { class: 'fn' }, fileName(r.file)),
+    h('span', { class: 'ftag ' + st }, FRIENDLY[r.status] ?? r.status));
+}
+
+// Tipos de Conventional Commits con una explicación corta para quien no los conoce.
+const COMMIT_TYPES: [string, string][] = [
+  ['feat', 'Nueva función'], ['fix', 'Corrección de un error'], ['docs', 'Documentación'], ['style', 'Formato, sin cambiar lógica'],
+  ['refactor', 'Reorganizar código sin cambiar qué hace'], ['perf', 'Mejora de rendimiento'], ['test', 'Pruebas'],
+  ['build', 'Build o dependencias'], ['ci', 'Integración continua'], ['chore', 'Mantenimiento'], ['revert', 'Revertir un cambio'],
+];
+const CONVENTIONAL = /^[a-z]+(\([^)]*\))?!?: /;
+interface CommitMeta { type: string; scope: string }
+const commitMeta: Record<string, CommitMeta> = {};
+const metaFor = (key: string): CommitMeta => (commitMeta[key] ??= { type: '', scope: '' });
+
+/** Mensaje final: «tipo(ámbito): descripción», salvo que la descripción ya traiga su propio prefijo. */
+function composeMessage(key: string, merging: boolean): string {
+  const text = (state.drafts[key] ?? '').trim();
+  const m = metaFor(key);
+  if (!text || merging || !m.type || CONVENTIONAL.test(text)) return text;
+  const scope = m.scope.trim().replace(/[()\s]+/g, '-');
+  return `${m.type}${scope ? `(${scope})` : ''}: ${text}`;
+}
+
+function commitBox(s: RepoStatus, rows: ChangeRow[]): HTMLElement {
   const key = cur();
   if (s.merging && state.drafts[key] === undefined && s.mergeMessage) state.drafts[key] = s.mergeMessage;
+  const meta = metaFor(key);
+  const n = rows.filter((r) => r.mark !== 'off').length;
+  const preview = h('div', { class: 'cpreview mono' });
+  const hint = h('div', { class: 'chint' });
+  const commitBtn = h('button', { class: 'primary', onclick: () => void doCommit(false), title: 'Ctrl+Enter' });
+  const pushBtn = h('button', { onclick: () => void doCommit(true), title: 'Hace el commit y lo sube al servidor (Ctrl+Shift+Enter)' }, withIcon('arrow-up', 'Commit y subir'));
+  // Se actualiza al teclear sin repintar el panel (así no se pierde el foco).
+  const update = (): void => {
+    const msg = composeMessage(key, s.merging);
+    const reason = s.merging ? (msg ? '' : 'Escribe el mensaje del merge.')
+      : !n ? (rows.length ? 'Marca los archivos que quieres incluir.' : 'No hay cambios que guardar.')
+      : !msg ? 'Escribe qué cambiaste.' : '';
+    commitBtn.disabled = pushBtn.disabled = !!reason || state.busy;
+    hint.textContent = reason;
+    preview.textContent = msg && msg !== (state.drafts[key] ?? '').trim() ? 'Se guardará como: ' + msg.split('\n')[0] : '';
+  };
+  commitBtn.replaceChildren(s.merging ? 'Commit del merge' : n ? `Commit (${n} ${n === 1 ? 'archivo' : 'archivos'})` : 'Commit');
   const ta = h('textarea', {
-    id: 'commit-msg', rows: 3, placeholder: 'Mensaje del commit (Ctrl+Enter para confirmar)',
-    oninput: (e: Event) => { state.drafts[key] = (e.target as HTMLTextAreaElement).value; },
-    onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void doCommit(); } },
+    id: 'commit-msg', rows: 3, placeholder: s.merging ? 'Mensaje del merge' : '¿Qué cambiaste? (p. ej. agrega el botón de exportar)',
+    oninput: (e: Event) => { state.drafts[key] = (e.target as HTMLTextAreaElement).value; update(); },
+    onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (!commitBtn.disabled) void doCommit(e.shiftKey); } },
   });
   ta.value = state.drafts[key] ?? '';
-  return h('div', { class: 'commit' }, ta,
-    h('button', { class: 'primary', disabled: n === 0 && !s.merging, onclick: () => void doCommit(), title: s.merging ? 'Terminar el merge con este commit' : n ? 'Commit de los archivos preparados' : 'Prepara archivos con +' },
-      s.merging ? 'Commit del merge' : n ? `Commit (${n})` : 'Commit'));
+  const type = h('select', { id: 'commit-type', title: 'Tipo de cambio (Conventional Commits)', 'aria-label': 'Tipo de cambio',
+    onchange: (e: Event) => { meta.type = (e.target as HTMLSelectElement).value; scope.disabled = !meta.type; update(); } },
+    h('option', { value: '' }, 'Tipo de cambio…'),
+    COMMIT_TYPES.map(([v, d]) => h('option', { value: v, selected: meta.type === v }, `${v} — ${d}`)));
+  const scope = h('input', { id: 'commit-scope', type: 'text', placeholder: 'ámbito (opcional)', spellcheck: false, disabled: !meta.type,
+    title: 'Parte del proyecto que tocaste, p. ej. run, ui, auth', oninput: (e: Event) => { meta.scope = (e.target as HTMLInputElement).value; update(); } });
+  scope.value = meta.scope;
+  update();
+  return h('div', { class: 'commit' },
+    s.merging ? null : h('div', { class: 'ctype' }, type, scope),
+    ta, preview,
+    h('div', { class: 'cbtns' }, commitBtn, s.merging || !state.graph?.remotes.length ? null : pushBtn),
+    hint);
 }
 
-async function doCommit(): Promise<void> {
+async function doCommit(andPush: boolean): Promise<void> {
   const key = cur();
-  const msg = (state.drafts[key] ?? '').trim();
-  if (!msg) { showMsg('Escribe un mensaje para el commit.'); return; }
-  if (state.busy) return;
+  const s = state.status;
+  const msg = composeMessage(key, !!s?.merging);
+  if (!msg || state.busy) return;
   state.busy = true;
+  let ok = false;
   try {
     await api('/api/commit', { method: 'POST', body: { path: key, message: msg } });
     delete state.drafts[key];
+    ok = true;
   } catch (e) { showMsg('Commit falló:\n' + errMsg(e)); }
   state.busy = false;
   await refreshAll();
+  if (ok && andPush) await sync();
 }
 
 function changesTab(s: RepoStatus): Kid[] {
-  const total = s.staged.length + s.unstaged.length + s.untracked.length + s.conflicts.length;
-  const files = (list: FileChange[]): string[] => list.flatMap((f) => (f.orig ? [f.file, f.orig] : [f.file]));
-  const stageBtn = (list: FileChange[]): HeadBtn => ({ label: 'Preparar todo', title: 'Stage de todos los de esta sección', fn: () => void act('Stage', 'stage', { files: files(list) }) });
+  const rows = changeRows(s);
+  const on = rows.filter((r) => r.mark === 'on').length;
+  const all = h('input', { type: 'checkbox', checked: rows.length > 0 && on === rows.length, 'aria-label': 'Incluir todos los archivos',
+    onchange: () => void act(on === rows.length ? 'Quitar todo' : 'Incluir todo', on === rows.length ? 'unstage' : 'stage', { all: true }) });
+  all.indeterminate = on > 0 && on < rows.length || rows.some((r) => r.mark === 'part') && on < rows.length;
   return [
-    commitBox(s),
-    total === 0 ? h('div', { class: 'clean' }, '✓ Sin cambios pendientes') : null,
-    section('Conflictos', s.conflicts, 'unstaged', { label: 'Marcar resueltos', title: 'git add de los archivos en conflicto', fn: () => void act('Stage', 'stage', { files: files(s.conflicts) }) }),
-    section('Preparados (staged)', s.staged, 'staged', { label: 'Quitar todo', title: 'Sacar todo de preparados', fn: () => void act('Unstage', 'unstage', { all: true }) }),
-    section('Cambios', s.unstaged, 'unstaged', stageBtn(s.unstaged)),
-    section('Sin seguimiento', s.untracked, 'untracked', stageBtn(s.untracked)),
+    commitBox(s, rows),
+    s.conflicts.length ? h('div', { class: 'sec' },
+      h('h4', null, h('span', null, '⚠ Con conflicto'), h('span', { class: 'sec-r' }, s.conflicts.length)),
+      h('div', { class: 'chelp' }, 'Ábrelos en tu editor, elige qué versión queda y marca cada uno como resuelto.'),
+      s.conflicts.map((f) => h('div', { class: 'file', title: f.file, onclick: () => void openDiff(f.file, 'unstaged') },
+        h('span', { class: 'fn' }, fileName(f.file)),
+        h('button', { class: 'mini', title: 'git add: marca el conflicto como resuelto', onclick: (e: Event) => { e.stopPropagation(); void act('Marcar resuelto', 'stage', { files: [f.file] }); } }, 'Resuelto')))) : null,
+    rows.length ? h('div', { class: 'sec' },
+      h('h4', null,
+        h('label', { class: 'chk-all', title: 'Marcar o desmarcar todos' }, all, h('span', null, 'Archivos modificados')),
+        h('span', { class: 'sec-r' }, `${rows.filter((r) => r.mark !== 'off').length} de ${rows.length} en el commit`)),
+      rows.map(changeRow))
+      : s.conflicts.length ? null : h('div', { class: 'clean' }, '✓ No hay cambios: todo lo que tienes ya está guardado en commits.'),
   ];
 }
 
 function renderPanel(s: RepoStatus): HTMLElement {
-  const total = s.staged.length + s.unstaged.length + s.untracked.length + s.conflicts.length;
+  const total = changeRows(s).length + s.conflicts.length; // un archivo a medio preparar cuenta una sola vez
   const tab = (id: AppState['tab'], label: string): HTMLElement =>
     h('button', { class: 'tab' + (state.tab === id ? ' on' : ''), onclick: () => setTab(id) }, label);
   const content = state.tab === 'branches' ? branchesTab(s) : state.tab === 'stash' ? stashTab(s) : state.tab === 'env' ? envTab() : state.tab === 'run' ? runTab(s) : changesTab(s);

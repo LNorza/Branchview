@@ -252,3 +252,23 @@ details.more-menu .mcmd { font-size: 11px; color: var(--dim); }
 .legend .lg-t { font-weight: 600; }
 .legend .lg { display: inline-block; width: 1em; text-align: center; }
 .legend .lg.up { color: var(--warn); } .legend .lg.down { color: var(--accent); }
+
+/* ---------- Panel de Cambios ---------- */
+.commit .ctype { display: flex; gap: 6px; }
+.commit select, .commit .ctype input { font: inherit; font-size: 12.5px; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; min-width: 0; }
+.commit select { flex: 1.3; }
+.commit .ctype input { flex: 1; }
+.commit .ctype input:disabled { opacity: .5; }
+.cpreview { font-size: 11.5px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cpreview:empty, .chint:empty { display: none; }
+.cbtns { display: flex; gap: 6px; }
+.cbtns button { flex: 1; white-space: nowrap; }
+.cbtns button.primary { flex: 1.4; }
+.chint { font-size: 12px; color: var(--dim); }
+.chelp { padding: 6px 12px; font-size: 12px; color: var(--dim); }
+.chk-all { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; text-transform: none; letter-spacing: 0; font-size: 12.5px; color: var(--fg); font-weight: 600; }
+.sec-r { text-transform: none; letter-spacing: 0; }
+.file.crow-file { align-items: center; }
+.file input[type=checkbox] { margin: 0; flex: none; cursor: pointer; }
+.file .ftag { margin-left: auto; flex: none; font-size: 11px; padding: 0 6px; border-radius: 4px; background: var(--bg3); }
+.ftag.M { color: var(--warn); } .ftag.A, .ftag.q { color: var(--add); } .ftag.D { color: var(--del); } .ftag.R, .ftag.C { color: var(--accent); }

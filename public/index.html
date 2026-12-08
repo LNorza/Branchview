@@ -64,6 +64,17 @@
       <div class="row end"><button value="cancel">Cerrar</button></div>
     </form>
   </dialog>
+  <dialog id="dlg-msg" class="wide">
+    <form method="dialog" class="dlg">
+      <h3 id="msg-title"></h3>
+      <pre id="msg-body" class="mono msg-body" tabindex="0"></pre>
+      <div class="row end">
+        <span id="msg-copied" class="msg"></span>
+        <button type="button" id="msg-copy">Copiar</button>
+        <button value="cancel" autofocus>Cerrar</button>
+      </div>
+    </form>
+  </dialog>
   <script type="module" src="app.js"></script>
 </body>
 </html>

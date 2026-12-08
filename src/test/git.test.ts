@@ -330,3 +330,24 @@ test('pull --rebase reaplica commits locales sobre el upstream', async () => {
   assert.strictEqual(run(a, 'log', '--format=%s', '-3'), 'local\nremoto\nuno');
   assert.strictEqual((await G.status(a)).behind, 0);
 });
+
+test('errores de git: sin códigos ANSI ni hint, y aviso claro cuando vence el límite de tiempo', async () => {
+  const out = { stderr: '\x1b[31mERROR\x1b[39m algo\nhint: usa otra cosa\nPASS src/a.spec.ts\n' };
+  assert.strictEqual(G.gitErrorText(['push'], out), 'ERROR algo\nPASS src/a.spec.ts');
+  const t = G.gitErrorText(['push', '-u', 'origin', 'HEAD'], out, 120000);
+  assert.match(t, /^git push se canceló: superó el límite de 120 s\./);
+  assert.match(t, /Última salida:\nERROR algo\nPASS src\/a\.spec\.ts$/);
+  assert.match(G.gitErrorText(['-c', 'core.editor=true', 'rebase', 'main'], {}, 5000), /^git rebase se canceló/);
+
+  // Un hook que tarda más que el límite: git se cancela y el error lo dice.
+  const d = newRepo();
+  write(d, 'a.txt', '1'); run(d, 'add', '.');
+  const hook = path.join(d, '.git', 'hooks', 'pre-commit');
+  fs.writeFileSync(hook, '#!/bin/sh\necho "corriendo pruebas" >&2\nsleep 5\n', { mode: 0o755 });
+  if (process.platform === 'win32') return; // los hooks de shell no aplican igual en Windows
+  await assert.rejects(G.git(d, ['commit', '-m', 'x'], { timeout: 500 }), (e: Error & { timedOut?: boolean }) => {
+    assert.strictEqual(e.timedOut, true);
+    assert.match(e.message, /^git commit se canceló: superó el límite de 1 s\./);
+    return true;
+  });
+});

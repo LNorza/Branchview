@@ -47,6 +47,37 @@ function $<T extends HTMLElement = HTMLElement>(sel: string): T {
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
+// Mensajes y errores en un diálogo propio en lugar de alert(): el texto se puede seleccionar, copiar y desplazar
+// (la salida de un hook con pruebas puede tener cientos de líneas). La primera línea es el título.
+const msgDlg = $<HTMLDialogElement>('#dlg-msg');
+const msgBody = $<HTMLPreElement>('#msg-body');
+function showMsg(text: string): void {
+  // eslint-disable-next-line no-control-regex
+  const clean = text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '');
+  const nl = clean.indexOf('\n');
+  const title = nl < 0 ? clean : clean.slice(0, nl);
+  const body = nl < 0 ? '' : clean.slice(nl + 1).replace(/^\n+/, '');
+  $('#msg-copied').textContent = '';
+  if (msgDlg.open) { // ya hay uno abierto: se añade debajo en vez de perderlo
+    msgBody.textContent = [msgBody.textContent, title, body].filter(Boolean).join('\n\n');
+    return;
+  }
+  $('#msg-title').textContent = title;
+  msgBody.textContent = body;
+  msgDlg.showModal();
+  // La causa real de un fallo (p. ej. qué paso del hook falló) suele estar al final: se muestra ese tramo.
+  msgBody.scrollTop = msgBody.scrollHeight;
+}
+$('#msg-copy').addEventListener('click', () => {
+  const text = [$('#msg-title').textContent, msgBody.textContent].filter(Boolean).join('\n\n');
+  navigator.clipboard.writeText(text).then(
+    () => { $('#msg-copied').textContent = 'Copiado'; },
+    () => { // sin permiso de portapapeles: deja el texto seleccionado para Ctrl+C
+      const sel = getSelection(); const r = document.createRange(); r.selectNodeContents(msgBody);
+      sel?.removeAllRanges(); sel?.addRange(r); $('#msg-copied').textContent = 'Selecciónalo y usa Ctrl+C';
+    });
+});
+
 function cur(): string {
   if (!state.current) throw new Error('No hay repo seleccionado');
   return state.current;
@@ -176,7 +207,7 @@ async function sidebarRun(r: RepoSummary, action: 'run-start' | 'run-stop' | 'ru
   if (runBusy.has(r.path)) return;
   runBusy.add(r.path); renderSidebar();
   try { await api('/api/' + action, { method: 'POST', body: { path: r.path } }); }
-  catch (e) { alert(`${r.name}: ${errMsg(e)}`); }
+  catch (e) { showMsg(`${r.name}: ${errMsg(e)}`); }
   runBusy.delete(r.path);
   await loadRepos().catch(() => { /* se reintenta en el siguiente ciclo */ });
   if (state.run?.path === r.path) void pollRun();
@@ -284,7 +315,7 @@ async function doFetch(): Promise<void> {
   const b = $<HTMLButtonElement>('#btn-fetch');
   b.disabled = true; b.textContent = 'Fetch…';
   try { await api('/api/fetch', { method: 'POST', body: { path: cur() } }); }
-  catch (e) { alert('Fetch falló:\n' + errMsg(e)); }
+  catch (e) { showMsg('Fetch falló:\n' + errMsg(e)); }
   await refreshAll();
 }
 
@@ -296,7 +327,7 @@ async function act<T extends object = object>(label: string, action: string, bod
   const b = document.activeElement;
   if (busyText && b instanceof HTMLButtonElement) { b.disabled = true; b.textContent = busyText; }
   try { result = await api<T>('/api/' + action, { method: 'POST', body: { path: cur(), ...body } }); }
-  catch (e) { alert(`${label} falló:\n${errMsg(e)}`); }
+  catch (e) { showMsg(`${label} falló:\n${errMsg(e)}`); }
   state.busy = false;
   await refreshAll();
   return result;
@@ -349,13 +380,13 @@ function commitBox(s: RepoStatus): HTMLElement {
 async function doCommit(): Promise<void> {
   const key = cur();
   const msg = (state.drafts[key] ?? '').trim();
-  if (!msg) { alert('Escribe un mensaje para el commit.'); return; }
+  if (!msg) { showMsg('Escribe un mensaje para el commit.'); return; }
   if (state.busy) return;
   state.busy = true;
   try {
     await api('/api/commit', { method: 'POST', body: { path: key, message: msg } });
     delete state.drafts[key];
-  } catch (e) { alert('Commit falló:\n' + errMsg(e)); }
+  } catch (e) { showMsg('Commit falló:\n' + errMsg(e)); }
   state.busy = false;
   await refreshAll();
 }
@@ -570,7 +601,7 @@ async function loadEnvFiles(): Promise<void> {
     const r = await api<{ files: EnvFile[] }>('/api/env-files?' + qs({ path: p }));
     if (state.current !== p) return;
     state.envFiles = r.files;
-  } catch (e) { alert('No se pudieron listar los .env:\n' + errMsg(e)); state.envFiles = []; }
+  } catch (e) { showMsg('No se pudieron listar los .env:\n' + errMsg(e)); state.envFiles = []; }
   if (state.tab === 'env') renderMain();
 }
 
@@ -593,7 +624,7 @@ async function saveEnv(): Promise<void> {
     const r = await api<EnvContent>('/api/env-save', { method: 'POST', body: { path: cur(), file: e.file, content: e.content } });
     state.env = { file: r.file, original: r.content, content: r.content, ignored: r.ignored };
     void loadEnvFiles();
-  } catch (err) { alert('Guardar falló:\n' + errMsg(err)); }
+  } catch (err) { showMsg('Guardar falló:\n' + errMsg(err)); }
   state.busy = false;
   renderMain();
 }
@@ -663,7 +694,7 @@ function rebaseBanner(s: RepoStatus): HTMLElement | null {
 
 async function rebaseStep(label: string, action: string, body: object | null = null): Promise<void> {
   const r = await act<RebaseResult>(label, action, body);
-  if (r?.conflicts) alert('El rebase se detuvo por conflictos.\nResuélvelos, márcalos como resueltos (+) y pulsa Continuar (o aborta el rebase).');
+  if (r?.conflicts) showMsg('El rebase se detuvo por conflictos.\nResuélvelos, márcalos como resueltos (+) y pulsa Continuar (o aborta el rebase).');
 }
 
 async function rebaseOnto(b: Branch, s: RepoStatus): Promise<void> {
@@ -680,7 +711,7 @@ async function pullRebase(s: RepoStatus): Promise<void> {
 async function mergeInto(b: Branch, s: RepoStatus): Promise<void> {
   if (!confirm(`¿Fusionar "${b.name}" en "${s.branch}"?`)) return;
   const r = await act<MergeResult>('Merge', 'merge', { name: b.name });
-  if (r?.conflicts) alert('El merge tiene conflictos.\nResuélvelos, márcalos como resueltos y haz commit (o aborta el merge).');
+  if (r?.conflicts) showMsg('El merge tiene conflictos.\nResuélvelos, márcalos como resueltos y haz commit (o aborta el merge).');
 }
 
 async function deleteBranch(b: Branch): Promise<void> {
@@ -690,9 +721,9 @@ async function deleteBranch(b: Branch): Promise<void> {
   catch (e) {
     if (/not fully merged/.test(errMsg(e))) {
       if (confirm(`"${b.name}" tiene commits que no están en ninguna otra rama.\n¿Eliminarla de todos modos? Esos commits se perderán.`)) {
-        try { await call(true); } catch (e2) { alert('Eliminar falló:\n' + errMsg(e2)); }
+        try { await call(true); } catch (e2) { showMsg('Eliminar falló:\n' + errMsg(e2)); }
       }
-    } else alert('Eliminar falló:\n' + errMsg(e));
+    } else showMsg('Eliminar falló:\n' + errMsg(e));
   }
   await refreshAll();
 }
@@ -980,7 +1011,7 @@ async function boardAction(r: RepoEntry, action: 'fetch' | 'pull' | 'push'): Pro
   if (state.boardBusy.includes(r.path)) return;
   state.boardBusy.push(r.path); renderMain();
   try { await api('/api/' + action, { method: 'POST', body: { path: r.path } }); }
-  catch (e) { alert(`${r.name}: ${action} falló:\n${errMsg(e)}`); }
+  catch (e) { showMsg(`${r.name}: ${action} falló:\n${errMsg(e)}`); }
   state.boardBusy = state.boardBusy.filter((x) => x !== r.path);
   await loadRepos().catch(() => {});
   renderMain();
@@ -1039,7 +1070,7 @@ const curVersion = (): string | undefined => {
 let polling = false;
 /** Cada pocos segundos relee los resúmenes (barato) y recarga el repo abierto solo si algo cambió. */
 async function poll(): Promise<void> {
-  if (polling || !state.auto || document.hidden || state.busy || state.boardBusy.length || dlg.open || helpDlg.open) return;
+  if (polling || !state.auto || document.hidden || state.busy || state.boardBusy.length || dlg.open || helpDlg.open || msgDlg.open) return;
   polling = true;
   try {
     const before = curVersion();
@@ -1084,7 +1115,7 @@ async function checkUpdate(): Promise<void> {
 const updatesBox = $<HTMLInputElement>('#set-updates');
 api<Settings>('/api/settings').then((s) => { updatesBox.checked = s.checkUpdates; }, () => { /* se queda como está */ });
 updatesBox.onchange = async () => {
-  try { await api<Settings>('/api/settings', { method: 'POST', body: { checkUpdates: updatesBox.checked } }); } catch (e) { alert(errMsg(e)); }
+  try { await api<Settings>('/api/settings', { method: 'POST', body: { checkUpdates: updatesBox.checked } }); } catch (e) { showMsg(errMsg(e)); }
   await checkUpdate();
 };
 void checkUpdate();
@@ -1098,7 +1129,7 @@ function moveRepo(delta: number): void {
 }
 
 document.addEventListener('keydown', (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey || dlg.open || helpDlg.open) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || dlg.open || helpDlg.open || msgDlg.open) return;
   if (e.key === 'Escape') {
     if (state.board) toggleBoard();
     else if (state.view !== 'graph') backToGraph();

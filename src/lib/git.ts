@@ -11,7 +11,27 @@ import type { Branch, Commit, CommitDetail, CommitFile, DiffKind, DiffResult, Gr
 const ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' };
 
 export interface GitOptions { timeout?: number; okCodes?: number[] }
-export interface GitError extends Error { code?: number | string }
+export interface GitError extends Error { code?: number | string; timedOut?: boolean }
+
+/** Límite para comandos que pueden disparar hooks (pre-commit, pre-push…): esos hooks a veces corren pruebas y builds. */
+export const HOOK_TIMEOUT = 15 * 60 * 1000;
+
+// Secuencias de escape ANSI (colores, cursor): los hooks con pruebas o linters las emiten aunque no haya terminal.
+// eslint-disable-next-line no-control-regex
+const ANSI = /\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
+export const stripAnsi = (t: string): string => t.replace(ANSI, '');
+
+/** Mensaje de error legible a partir de lo que dejó un git que falló. */
+export function gitErrorText(args: string[], out: { stdout?: string; stderr?: string; message?: string }, timedOutAfter?: number): string {
+  const raw = stripAnsi(out.stderr || out.stdout || out.message || '');
+  const text = raw.split('\n').filter((l) => !l.startsWith('hint:')).join('\n').trim();
+  if (timedOutAfter == null) return text;
+  const cmd = args.find((a) => !a.startsWith('-') && !a.includes('=')) ?? 'git';
+  const head = `git ${cmd} se canceló: superó el límite de ${Math.round(timedOutAfter / 1000)} s.`
+    + '\nSi el repo tiene hooks (pre-commit, pre-push…) que corren pruebas o builds, puede que no les haya dado tiempo de terminar.'
+    + '\nRevisa el estado del repo antes de reintentar.';
+  return text ? `${head}\n\nÚltima salida:\n${text}` : head;
+}
 
 export function git(cwd: string, args: string[], { timeout = 30000, okCodes = [0] }: GitOptions = {}): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -21,9 +41,10 @@ export function git(cwd: string, args: string[], { timeout = 30000, okCodes = [0
       { cwd, env: ENV, timeout, maxBuffer: 128 * 1024 * 1024, encoding: 'utf8' },
       (err, stdout, stderr) => {
         if (err && !(typeof err.code === 'number' && okCodes.includes(err.code))) {
-          const text = (stderr || stdout || err.message).split('\n').filter((l) => !l.startsWith('hint:')).join('\n').trim();
-          const e: GitError = new Error(text);
+          const timedOut = !!err.killed && err.code == null; // execFile mata el proceso al vencer `timeout`
+          const e: GitError = new Error(gitErrorText(args, { stdout, stderr, message: err.message }, timedOut ? timeout : undefined));
           e.code = err.code ?? undefined;
+          e.timedOut = timedOut;
           return reject(e);
         }
         resolve(stdout);
@@ -327,19 +348,19 @@ export async function commit(repo: string, rawMessage: unknown): Promise<string>
   if ((await status(repo)).rebasing) throw new Error('Hay un rebase en curso: resuelve los conflictos, márcalos (+) y pulsa Continuar rebase');
   if (!merging && !(await git(repo, ['diff', '--cached', '--name-only'])).trim()) throw new Error('No hay cambios preparados (staged)');
   if (merging && (await status(repo)).conflicts.length) throw new Error('Aún hay conflictos sin resolver');
-  await git(repo, ['commit', '-m', message], { timeout: 120000 });
+  await git(repo, ['commit', '-m', message], { timeout: HOOK_TIMEOUT });
   return (await git(repo, ['rev-parse', '--short', 'HEAD'])).trim();
 }
 
 export async function push(repo: string): Promise<void> {
   const s = await status(repo);
   if (!s.branch || s.branch === '(detached)') throw new Error('HEAD desprendido: cambia a una rama para hacer push');
-  if (s.hasUpstream) { await git(repo, ['push'], { timeout: 120000 }); return; }
+  if (s.hasUpstream) { await git(repo, ['push'], { timeout: HOOK_TIMEOUT }); return; }
   const remotes = (await git(repo, ['remote'])).split('\n').filter(Boolean);
   if (!remotes.length) throw new Error('Este repo no tiene remoto configurado');
   const remote = remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0] : null;
   if (!remote) throw new Error('Hay varios remotos y ninguno es "origin": configura el upstream desde la terminal');
-  await git(repo, ['push', '-u', remote, 'HEAD'], { timeout: 120000 });
+  await git(repo, ['push', '-u', remote, 'HEAD'], { timeout: HOOK_TIMEOUT });
 }
 
 /** Solo fast-forward: nunca crea merges ni reescribe historia. */
@@ -347,7 +368,7 @@ export async function pull(repo: string): Promise<void> {
   const s = await status(repo);
   if (!s.hasUpstream) throw new Error('La rama no tiene upstream: nada que bajar');
   try {
-    await git(repo, ['pull', '--ff-only'], { timeout: 120000 });
+    await git(repo, ['pull', '--ff-only'], { timeout: HOOK_TIMEOUT });
   } catch (e) {
     if (e instanceof Error && /fast-forward/i.test(e.message)) e.message += '\n\nLas ramas divergieron: resuélvelo con Pull --rebase o con merge.';
     throw e;
@@ -370,7 +391,7 @@ async function requireCleanForRebase(repo: string): Promise<RepoStatus> {
 /** Ejecuta un comando de rebase; si queda a medias por conflictos no es un error. */
 async function runRebase(repo: string, args: string[]): Promise<RebaseResult> {
   try {
-    const message = (await git(repo, [...NO_EDITOR, ...args], { timeout: 120000 })).trim();
+    const message = (await git(repo, [...NO_EDITOR, ...args], { timeout: HOOK_TIMEOUT })).trim();
     return { ok: true, conflicts: false, message };
   } catch (e) {
     if ((await status(repo)).rebasing) return { ok: true, conflicts: true, message: e instanceof Error ? e.message : '' };
@@ -481,7 +502,7 @@ export async function mergeBranch(repo: string, rawName: unknown): Promise<Merge
   const ref = await existingRef(repo, rawName, 'any');
   if ((await status(repo)).merging) throw new Error('Ya hay un merge en curso: termínalo o abórtalo primero');
   try {
-    const message = (await git(repo, ['merge', '--no-edit', ref.name], { timeout: 120000 })).trim();
+    const message = (await git(repo, ['merge', '--no-edit', ref.name], { timeout: HOOK_TIMEOUT })).trim();
     return { ok: true, conflicts: false, message };
   } catch (e) {
     if ((await status(repo)).merging) return { ok: true, conflicts: true, message: e instanceof Error ? e.message : '' };

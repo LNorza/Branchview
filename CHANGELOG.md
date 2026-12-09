@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.5.0
+
+Interfaz pensada para entenderse sin saber git de memoria.
+
+- **Barra de estado con Sincronizar:** bajo el nombre del repo, una frase dice cómo está tu rama frente al servidor (al día, commits por subir, cambios por traer, cambios en los dos lados, rama sin publicar o sin servidor) y cuándo se revisó por última vez. Un solo botón hace lo que toca (**Subir**, **Traer**, **Sincronizar** o **Publicar rama**); siempre consulta el servidor primero y pide confirmación antes de reaplicar tus commits. Fetch, Pull, Pull --rebase y Push pasan al menú **Más**, con nombres claros y el comando git debajo.
+- **Panel de Cambios con casillas:** una sola lista de archivos; marcados = entran en el commit. Cada archivo dice si está editado, nuevo o borrado. Selector de **tipo de commit** (feat, fix, docs…) con explicación, ámbito opcional y vista previa del mensaje, y botón **Commit y subir**. Los conflictos tienen su propia sección con **Resuelto**.
+- **Run:** barra sobre el log con el estado (en ejecución y desde cuándo, detenido, falló) e **Iniciar**, **Reiniciar** y **Detener**. Las direcciones del log (`localhost:3000`, `http://…`) se abren con un clic en el navegador y aparece el botón **Abrir localhost:PUERTO**; en la lista de repos se ve **● :PUERTO** mientras corre. Filtro del log, **Copiar** y panel **Cómo arrancar este proyecto**.
+- **Historial más legible:** separadores por día, horas relativas («hace 3 h», «ayer 14:21»), el tipo de commit como etiqueta de color e interruptor **Mi rama / Todas**.
+- **Errores explicados:** se muestran en un diálogo con scroll que se puede copiar (antes era un aviso que no dejaba leer ni copiar), con una explicación de qué pasó y qué hacer para los errores comunes (alguien subió antes, credenciales, sin conexión, hooks que fallan, conflictos…).
+- **Lista de repos y tablero en palabras:** «2 cambios · 1 por subir · 3 por traer» en lugar de símbolos, y columna **Estado** en el tablero.
+- **Mejorado:** pestañas en una sola línea con contador, más contraste en el texto secundario y foco visible al usar el teclado.
+- **Corregido:** commit, push, pull, merge y rebase se cancelaban a los 2 minutos aunque un hook (p. ej. pruebas en pre-push) siguiera trabajando; ahora el límite es de 15 minutos y, si se alcanza, el error lo dice claramente.
+
 ## 0.4.1
 
 - **Corregido:** en la app de escritorio, Run no encontraba `node`, `npm`, `pnpm` ni `yarn` instalados con nvm, fnm o volta, porque al abrirla desde el menú no heredaba el PATH de la terminal. Ahora toma el PATH de tu shell de login.

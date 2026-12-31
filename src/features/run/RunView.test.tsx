@@ -21,6 +21,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   api.runLogs.mockResolvedValue({ info: info(), lines: [], skipped: 0, next: 0 });
   api.runSuggest.mockResolvedValue('pnpm run dev');
+  api.openLocal.mockResolvedValue(undefined);
   useRepos.setState({ current: '/r' });
   useRun.setState({ infos: {}, logs: {}, commands: {}, suggestions: {}, start, stop });
 });

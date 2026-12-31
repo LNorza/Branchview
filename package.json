@@ -2,7 +2,7 @@
   "name": "branchview",
   "private": true,
   "packageManager": "pnpm@12.26.0",
-  "version": "0.10.0",
+  "version": "1.0.0",
   "type": "module",
   "description": "Cliente git de escritorio ligero y moderno",
   "license": "MIT",
@@ -14,6 +14,7 @@
     "build": "tsc --noEmit -p tsconfig.json && vite build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
+    "check:versions": "node scripts/check-versions.mjs",
     "tauri": "tauri",
     "app:dev": "tauri dev",
     "app:build": "tauri build"

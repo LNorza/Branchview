@@ -3,6 +3,7 @@ import { useRepos } from '../../stores/repos';
 import { ask, toast } from '../../ui';
 import { useRun } from '../../stores/run';
 import { useUi } from '../../stores/ui';
+import { checkUpdates, setUpdatesEnabled, updatesEnabled } from '../../lib/updates';
 import { usePalette } from './store';
 
 /** Un comando se declara una vez: la paleta, los atajos y los menús lo usan. */
@@ -61,9 +62,16 @@ export const commands: Command[] = [
   { id: 'run.start', title: 'Iniciar el proyecto (Run)', group: 'Run', when: () => hasRepo() && !running(), run: () => useRun.getState().start(s().current!) },
   { id: 'run.stop', title: 'Detener el proyecto', group: 'Run', when: running, run: () => useRun.getState().stop(s().current!) },
   { id: 'run.restart', title: 'Reiniciar el proyecto', group: 'Run', when: running, run: () => useRun.getState().restart(s().current!) },
+  { id: 'view.board', title: 'Abrir el tablero de repositorios', group: 'Vistas', shortcut: 'mod+shift+b', run: () => useUi.getState().setBoard(!useUi.getState().board) },
   { id: 'view.run', title: 'Ver el log de Run', group: 'Vistas', shortcut: 'mod+shift+r', when: hasRepo, run: () => useUi.getState().setView('run') },
   { id: 'view.env', title: 'Editar archivos .env', group: 'Vistas', when: hasRepo, run: () => useUi.getState().setView('env') },
   { id: 'view.history', title: 'Ver el historial', group: 'Vistas', when: hasRepo, run: () => useUi.getState().setView('history') },
+
+  { id: 'app.check-updates', title: 'Buscar actualizaciones ahora', group: 'General', run: () => checkUpdates(true) },
+  { id: 'app.toggle-updates', title: 'Buscar actualizaciones al iniciar: activar o desactivar', group: 'General', run: () => {
+    setUpdatesEnabled(!updatesEnabled());
+    toast.info(updatesEnabled() ? 'Se buscarán actualizaciones al abrir la app' : 'No se buscarán actualizaciones al abrir la app');
+  } },
 
   { id: 'repo.switch', title: 'Cambiar de repositorio…', group: 'Repositorios', shortcut: 'mod+shift+o', run: () => usePalette.getState().open('repos') },
   { id: 'repo.add', title: 'Añadir un repositorio…', group: 'Repositorios', run: () => s().addRepo() },

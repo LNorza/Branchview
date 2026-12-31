@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { GitBranch } from 'lucide-react';
+import { GitBranch, LayoutGrid } from 'lucide-react';
 import { api } from './api';
 import { useRepos } from './stores/repos';
 import { ChangesPanel } from './features/changes/ChangesPanel';
@@ -10,13 +10,15 @@ import { usePalette } from './features/palette/store';
 import { GraphView } from './features/graph/GraphView';
 import { StashPanel } from './features/changes/StashPanel';
 import { SyncButton } from './features/repo/SyncButton';
+import { BoardView } from './features/board/BoardView';
 import { EnvView } from './features/env/EnvView';
 import { RunView } from './features/run/RunView';
 import { RepoList } from './features/sidebar/RepoList';
 import { useRun } from './stores/run';
 import { useUi } from './stores/ui';
 import { cn } from './lib/cn';
-import { Button, EmptyState, FeedbackHost, Toaster, TooltipProvider } from './ui';
+import { checkUpdates, updatesEnabled } from './lib/updates';
+import { Button, EmptyState, FeedbackHost, IconButton, Toaster, TooltipProvider } from './ui';
 
 export function App() {
   const { current, statuses, repos, diff, selection, commit, tab, stashes, init, refresh, addRepo, clearSelection, setTab } = useRepos();
@@ -24,12 +26,16 @@ export function App() {
   useEffect(() => {
     void init();
     void useRun.getState().init();
+    // Un aviso discreto de versión nueva unos segundos después de abrir (se puede desactivar desde la paleta).
+    const upd = setTimeout(() => { if (updatesEnabled()) void checkUpdates(); }, 4000);
     const unRun = api.onRunEvent((e) => useRun.getState().apply(e));
     // El vigilante avisa de cambios en disco; al volver a la ventana también se relee.
     const un = api.onRepoChanged((p) => { if (p === useRepos.getState().current) void refresh(); });
-    const onFocus = () => void refresh();
+    const onFocus = () => { void refresh(); if (useUi.getState().board) void useRepos.getState().refreshStatuses(); };
+    const onEsc = (e: KeyboardEvent) => { if (e.key === 'Escape' && useUi.getState().board && !document.querySelector('[role=dialog]')) useUi.getState().setBoard(false); };
+    window.addEventListener('keydown', onEsc);
     window.addEventListener('focus', onFocus);
-    return () => { void un.then((f) => f()); void unRun.then((f) => f()); window.removeEventListener('focus', onFocus); };
+    return () => { clearTimeout(upd); void un.then((f) => f()); void unRun.then((f) => f()); window.removeEventListener('focus', onFocus); window.removeEventListener('keydown', onEsc); };
   }, [init, refresh]);
 
   const st = current ? statuses[current] : undefined;
@@ -37,6 +43,8 @@ export function App() {
   const detail = selection?.kind === 'file' ? diff : commit;
   const view = useUi((u) => u.view);
   const setView = useUi((u) => u.setView);
+  const board = useUi((u) => u.board);
+  const setBoard = useUi((u) => u.setBoard);
   const running = useRun((r) => (current ? r.infos[current]?.running : false));
   const total = st ? st.staged.length + st.unstaged.length + st.untracked.length + st.conflicts.length : 0;
 
@@ -57,9 +65,12 @@ export function App() {
             </button>
           )}
           <span className="flex-1" />
+          <IconButton icon={LayoutGrid} label={board ? 'Cerrar el tablero' : 'Tablero de todos los repositorios'} shortcut="mod+shift+b" onClick={() => setBoard(!board)} />
           <SyncButton />
         </header>
-        {repos.length === 0 ? (
+        {board ? (
+          <main className="min-h-0 flex-1"><BoardView /></main>
+        ) : repos.length === 0 ? (
           <EmptyState title="añade tu primer repositorio" hint="Elige una carpeta con un repositorio git." action={<Button variant="primary" onClick={() => void addRepo()}>Añadir repositorio</Button>} />
         ) : (
           <main className="grid min-h-0 flex-1 grid-cols-[220px_minmax(300px,1fr)_minmax(300px,420px)]">

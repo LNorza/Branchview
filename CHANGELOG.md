@@ -1,5 +1,17 @@
 # Cambios
 
+## 1.0.0
+
+Primera versión estable de la reescritura: Tauri 2 + núcleo Rust + React, con un diseño nuevo, ramas dinámicas y paleta de comandos.
+
+- **Tablero:** todos los repos en una tabla (`Ctrl+Shift+B`) con rama, estado en palabras y **Fetch / Pull / Push** por fila; **Buscar cambios en todos** (con 3 repos a la vez y sin detenerse si uno falla) y filtro «solo con pendientes». Pull solo avanza si no hay divergencia; Push publica la rama si aún no tiene servidor.
+- **Rendimiento:** el grafo se guarda en caché mientras ninguna rama, etiqueta ni HEAD se mueva (el vigilante avisa con cada archivo que cambia); el estado de varios repos se lee con pocas lecturas a la vez; compilación de release con LTO y optimización máxima en el núcleo.
+- **Accesibilidad:** el historial es una lista enfocable que se recorre con `↑` `↓`, `j` `k`, `Inicio`, `Fin` y `Re Pág`/`Av Pág`, y anuncia el commit activo a los lectores de pantalla; la tabla del tablero tiene título y cabeceras; los avisos se anuncian en una región `aria-live` y `Esc` cierra el tablero.
+- **Aviso de versión nueva:** unos segundos después de abrir consulta la última release publicada y ofrece abrir sus novedades. Se desactiva desde la paleta; no descarga ni instala nada.
+- **Instaladores:** flujo de **Release** que, al subir una etiqueta `v*`, compila `.dmg` (Apple Silicon e Intel), `.msi`/`.exe`, `.AppImage`, `.deb` y `.rpm` y deja un borrador de release. Antes verifica que la etiqueta coincida con la versión del proyecto (`pnpm check:versions`, también en el CI).
+- **Seguridad:** la política de contenido solo permite conectarse a la API de GitHub (para el aviso de versión) y el permiso de abrir enlaces se limita a `localhost`, `127.0.0.1` y las releases del proyecto.
+- **Documentación:** README reescrito con atajos, estructura y cómo publicar.
+
 ## 0.10.0
 
 Run y Env, ahora en el núcleo Rust.

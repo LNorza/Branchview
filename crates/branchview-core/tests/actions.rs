@@ -365,3 +365,35 @@ fn comandos_de_ejecucion_se_guardan_por_repo_y_vacio_borra() {
     let m = branchview_core::store::save_command(&f, "/r1", "").unwrap();
     assert!(!m.contains_key("/r1") && m.len() == 1);
 }
+
+#[test]
+fn la_cache_del_grafo_se_reutiliza_hasta_que_se_mueve_una_referencia() {
+    use branchview_core::cache::GraphCache;
+    let d = repo_con_commit();
+    let c = GraphCache::default();
+    let g1 = c.get(d.path(), 100).unwrap();
+    assert_eq!(c.hits(), 0);
+
+    // cambios en archivos no tocan el grafo: se sirve de la caché
+    write(d.path(), "a.txt", "otro\n");
+    write(d.path(), "nuevo.txt", "x");
+    let g2 = c.get(d.path(), 100).unwrap();
+    assert_eq!(c.hits(), 1);
+    assert_eq!(g1.rows.len(), g2.rows.len());
+
+    // otro límite, otra consulta
+    c.get(d.path(), 50).unwrap();
+    assert_eq!(c.hits(), 1);
+
+    // un commit nuevo invalida
+    git(d.path(), &["add", "."]);
+    git(d.path(), &["commit", "-qm", "segundo"]);
+    let g3 = c.get(d.path(), 50).unwrap();
+    assert_eq!(g3.rows.len(), 2);
+    assert_eq!(c.hits(), 1);
+
+    // una etiqueta nueva también (cambia lo que se dibuja)
+    git(d.path(), &["tag", "v1"]);
+    let g4 = c.get(d.path(), 50).unwrap();
+    assert!(g4.rows[0].refs.iter().any(|l| l.name == "v1"));
+}

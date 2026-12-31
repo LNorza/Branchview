@@ -62,6 +62,12 @@ interface State {
   /** Vuelve a leer el repo abierto (lo llama el vigilante y el foco de la ventana). */
   refresh: () => Promise<void>;
   loadMore: () => Promise<void>;
+  /** Repos con una operación del tablero en curso; «*» = todos. */
+  boardBusy: string[];
+  /** Relee el estado de todos los repos de la lista (con pocas lecturas a la vez). */
+  refreshStatuses: () => Promise<void>;
+  boardOp: (path: string, op: 'fetch' | 'pull' | 'push') => Promise<void>;
+  fetchAll: () => Promise<void>;
   selectCommit: (id: string) => Promise<void>;
   selectFile: (path: string, side: DiffSide) => Promise<void>;
   clearSelection: () => void;
@@ -97,6 +103,7 @@ export const useRepos = create<State>((set, get) => ({
   stashes: [],
   busy: null,
   branches: [],
+  boardBusy: [],
 
   setTab: (tab) => {
     set({ tab });
@@ -164,6 +171,52 @@ export const useRepos = create<State>((set, get) => ({
     set((s) => ({ loading: false, ...(st ? { statuses: { ...s.statuses, [current]: st } } : {}), ...(graph ? { graph } : {}) }));
     // Mantener abierto el detalle que se estaba mirando.
     if (selection?.kind === 'file') await get().selectFile(selection.path, selection.side);
+  },
+
+  refreshStatuses: async () => {
+    const queue = [...get().repos];
+    const worker = async () => {
+      for (let r = queue.shift(); r; r = queue.shift()) {
+        const st = await api.status(r.path).catch(() => undefined);
+        if (st) set((s) => ({ statuses: { ...s.statuses, [r.path]: st } }));
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+  },
+
+  boardOp: async (path, op) => {
+    if (get().boardBusy.includes(path) || get().boardBusy.includes('*')) return;
+    set((s) => ({ boardBusy: [...s.boardBusy, path] }));
+    const name = get().repos.find((r) => r.path === path)?.name ?? path;
+    try {
+      await (op === 'fetch' ? api.fetch(path) : op === 'pull' ? api.pull(path, false) : api.push(path));
+      toast.success(`${name}: ${op === 'fetch' ? 'revisado' : op === 'pull' ? 'cambios traídos' : 'cambios subidos'}`);
+    } catch (e) {
+      report(e, `${name}: no se pudo completar`);
+    } finally {
+      set((s) => ({ boardBusy: s.boardBusy.filter((p) => p !== path) }));
+      const st = await api.status(path).catch(() => undefined);
+      if (st) set((s) => ({ statuses: { ...s.statuses, [path]: st } }));
+      if (get().current === path) void get().refresh();
+    }
+  },
+
+  fetchAll: async () => {
+    if (get().boardBusy.length > 0) return;
+    set({ boardBusy: ['*'] });
+    const queue = [...get().repos];
+    let failed = 0;
+    const worker = async () => {
+      for (let r = queue.shift(); r; r = queue.shift()) {
+        try { await api.fetch(r.path); } catch { failed++; }
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    set({ boardBusy: [] });
+    await get().refreshStatuses();
+    if (get().current) void get().refresh();
+    if (failed) toast.error(`No se pudo revisar ${failed} repositorio(s): sin conexión o sin permisos.`);
+    else toast.success('Todos los repositorios revisados');
   },
 
   loadMore: async () => {

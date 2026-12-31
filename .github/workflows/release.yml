@@ -1,0 +1,56 @@
+name: Release
+
+# Al subir una etiqueta v*, compila los instaladores de los tres sistemas y los deja en un borrador de release.
+# Las firmas (macOS notarización, Windows Authenticode) y la clave del updater firmado son opcionales: ver README.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: La etiqueta coincide con la versión del proyecto
+        run: node scripts/check-versions.mjs "${{ github.ref_name }}"
+
+  build:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, args: '--target aarch64-apple-darwin', rust-targets: 'aarch64-apple-darwin' }
+          - { os: macos-latest, args: '--target x86_64-apple-darwin', rust-targets: 'x86_64-apple-darwin' }
+          - { os: ubuntu-22.04, args: '', rust-targets: '' }
+          - { os: windows-latest, args: '', rust-targets: '' }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-targets }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Dependencias de Tauri (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: 'Branchview ${{ github.ref_name }}'
+          releaseBody: 'Consulta el CHANGELOG para ver las novedades. Instaladores: .dmg (macOS), .msi/.exe (Windows), .AppImage/.deb/.rpm (Linux).'
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}

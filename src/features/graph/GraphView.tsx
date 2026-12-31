@@ -51,6 +51,29 @@ export function GraphView() {
     return () => ro.disconnect();
   }, []);
 
+  const total0 = graph?.rows.length ?? 0;
+  const selectedIdx = graph && selection?.kind === 'commit' ? graph.rows.findIndex((r) => r.id === selection.id) : -1;
+
+  /** Flechas, j/k, Inicio/Fin y Re Pág/Av Pág mueven la selección; el commit elegido se mantiene a la vista. */
+  const onKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!graph || total0 === 0 || e.ctrlKey || e.metaKey || e.altKey) return;
+    const page = Math.max(1, Math.floor(h / ROW_H) - 1);
+    const moves: Record<string, number> = {
+      ArrowDown: selectedIdx + 1, j: selectedIdx + 1, ArrowUp: selectedIdx - 1, k: selectedIdx - 1,
+      PageDown: selectedIdx + page, PageUp: selectedIdx - page, Home: 0, End: total0 - 1,
+    };
+    if (!(e.key in moves)) return;
+    e.preventDefault();
+    const i = Math.min(total0 - 1, Math.max(0, moves[e.key]!));
+    void useRepos.getState().selectCommit(graph.rows[i]!.id);
+    const el = ref.current;
+    if (el) {
+      if (i * ROW_H < el.scrollTop) el.scrollTop = i * ROW_H;
+      else if ((i + 1) * ROW_H > el.scrollTop + el.clientHeight) el.scrollTop = (i + 1) * ROW_H - el.clientHeight;
+    }
+    if (graph.truncated && i > total0 - 30) void loadMore();
+  };
+
   if (!graph) return <div className="grid h-full place-items-center">{loading && <Spinner label="Cargando historial" />}</div>;
   if (graph.rows.length === 0) return <EmptyState title="sin commits todavía" hint="Cuando hagas el primer commit aparecerá aquí." />;
 
@@ -65,6 +88,9 @@ export function GraphView() {
       ref={ref}
       role="listbox"
       aria-label="Historial de commits"
+      aria-activedescendant={selectedIdx >= 0 ? `commit-${graph.rows[selectedIdx]!.id}` : undefined}
+      tabIndex={0}
+      onKeyDown={onKey}
       className="@container h-full overflow-auto"
       onScroll={(e) => {
         const el = e.currentTarget;

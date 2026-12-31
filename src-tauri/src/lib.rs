@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use branchview_core::domain::*;
 use branchview_core::error::Error;
+use branchview_core::cache::GraphCache;
 use branchview_core::envfile::{self, EnvContent, EnvFile};
 use branchview_core::runner::{self, Event, RunInfo, RunLog, Runner};
 use branchview_core::{actions, repo, store};
@@ -21,6 +22,7 @@ struct AppState {
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     /// Procesos de «Run». Se crea al arrancar, cuando ya existe el `AppHandle` para emitir eventos.
     runner: OnceLock<Arc<Runner>>,
+    graphs: Arc<GraphCache>,
 }
 
 impl AppState {
@@ -98,8 +100,9 @@ async fn repo_status(path: String) -> Res<RepoStatus> {
 }
 
 #[tauri::command]
-async fn repo_graph(path: String, limit: usize) -> Res<Graph> {
-    blocking(move || repo::graph(Path::new(&path), limit.clamp(1, 20_000))).await
+async fn repo_graph(state: State<'_, AppState>, path: String, limit: usize) -> Res<Graph> {
+    let cache = state.graphs.clone();
+    blocking(move || cache.get(Path::new(&path), limit.clamp(1, 20_000))).await
 }
 
 #[tauri::command]

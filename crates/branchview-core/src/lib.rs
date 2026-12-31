@@ -1,6 +1,7 @@
 //! Núcleo de Branchview: lógica de git, grafo y ejecución de proyectos, sin dependencia de Tauri.
 
 pub mod actions;
+pub mod cache;
 pub mod cli;
 pub mod domain;
 pub mod error;

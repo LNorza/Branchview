@@ -5,7 +5,7 @@ const status: RepoStatus = { branch: 'main', head: 'abc', upstream: 'origin/main
 
 const api = vi.hoisted(() => ({
   status: vi.fn(), graph: vi.fn(), watch: vi.fn(), stage: vi.fn(), unstage: vi.fn(), push: vi.fn(), stashList: vi.fn(),
-  commit: vi.fn(), undoCommit: vi.fn(), switchBranch: vi.fn(), branches: vi.fn(), createBranch: vi.fn(), deleteBranch: vi.fn(),
+  commit: vi.fn(), undoCommit: vi.fn(), switchBranch: vi.fn(), fetch: vi.fn(), pull: vi.fn(), branches: vi.fn(), createBranch: vi.fn(), deleteBranch: vi.fn(),
 }));
 vi.mock('../api', () => ({
   api,
@@ -129,6 +129,43 @@ describe('acciones del store', () => {
       api.createBranch.mockResolvedValue(undefined);
       await useRepos.getState().createBranch('feat/x');
       expect(api.createBranch).toHaveBeenCalledWith('/r', 'feat/x', null, true);
+    });
+  });
+
+  describe('tablero', () => {
+    beforeEach(() => {
+      useRepos.setState({ repos: [{ path: '/r', name: 'r' }, { path: '/o', name: 'o' }], boardBusy: [] });
+      api.fetch.mockResolvedValue(undefined);
+      api.pull.mockResolvedValue(undefined);
+      api.push.mockResolvedValue(undefined);
+    });
+
+    it('una acción de fila no necesita que el repo esté abierto y refresca solo su estado', async () => {
+      await useRepos.getState().boardOp('/o', 'pull');
+      expect(api.pull).toHaveBeenCalledWith('/o', false);
+      expect(api.status).toHaveBeenCalledWith('/o');
+      expect(useRepos.getState().boardBusy).toEqual([]);
+    });
+
+    it('un error en una fila se reporta y libera el bloqueo', async () => {
+      api.push.mockRejectedValue({ code: 'cli', message: 'Authentication failed' });
+      await useRepos.getState().boardOp('/o', 'push');
+      expect(dialog).toHaveBeenCalledWith(expect.objectContaining({ hint: expect.stringContaining('credenciales') }));
+      expect(useRepos.getState().boardBusy).toEqual([]);
+    });
+
+    it('«Buscar en todos» revisa cada repo y sigue aunque alguno falle', async () => {
+      api.fetch.mockImplementation(async (p: string) => { if (p === '/o') throw new Error('sin red'); });
+      await useRepos.getState().fetchAll();
+      expect(api.fetch).toHaveBeenCalledTimes(2);
+      expect(ui.toast.error).toHaveBeenCalledWith(expect.stringContaining('1 repositorio'));
+      expect(useRepos.getState().boardBusy).toEqual([]);
+    });
+
+    it('no lanza dos «buscar en todos» a la vez', async () => {
+      useRepos.setState({ boardBusy: ['*'] });
+      await useRepos.getState().fetchAll();
+      expect(api.fetch).not.toHaveBeenCalled();
     });
   });
 });

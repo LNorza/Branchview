@@ -55,6 +55,7 @@ export const GraphRowView = memo(function GraphRowView({ row, width, selected, a
   return (
     <ContextMenu entries={actions.menu(row)}>
     <div
+      id={`commit-${row.id}`}
       role="option"
       aria-selected={selected}
       onClick={() => actions.select(row.id)}

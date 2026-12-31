@@ -74,3 +74,25 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
         }
     }
 }
+
+/// Comando de ejecución guardado por repo (ruta → comando).
+pub fn load_commands(file: &Path) -> std::collections::BTreeMap<String, String> {
+    fs::read_to_string(file).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+/// Guarda el comando de un repo; uno vacío lo borra.
+pub fn save_command(file: &Path, repo: &str, command: &str) -> Result<std::collections::BTreeMap<String, String>> {
+    let mut map = load_commands(file);
+    if command.trim().is_empty() {
+        map.remove(repo);
+    } else {
+        map.insert(repo.to_owned(), command.trim().to_owned());
+    }
+    if let Some(dir) = file.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let tmp = file.with_extension("tmp");
+    fs::write(&tmp, serde_json::to_string_pretty(&map).map_err(|e| Error::Git(e.to_string()))?)?;
+    fs::rename(tmp, file)?;
+    Ok(map)
+}

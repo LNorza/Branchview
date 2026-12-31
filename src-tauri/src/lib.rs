@@ -3,12 +3,14 @@ mod watcher;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use branchview_core::domain::*;
 use branchview_core::error::Error;
+use branchview_core::envfile::{self, EnvContent, EnvFile};
+use branchview_core::runner::{self, Event, RunInfo, RunLog, Runner};
 use branchview_core::{actions, repo, store};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 type Res<T> = Result<T, Error>;
 
@@ -17,9 +19,15 @@ struct AppState {
     watcher: Mutex<Option<watcher::Handle>>,
     /// Un cerrojo por repo: las operaciones que escriben no se pisan entre sí (ni con un doble clic).
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// Procesos de «Run». Se crea al arrancar, cuando ya existe el `AppHandle` para emitir eventos.
+    runner: OnceLock<Arc<Runner>>,
 }
 
 impl AppState {
+    fn runner(&self) -> Res<Arc<Runner>> {
+        self.runner.get().cloned().ok_or_else(|| Error::Invalid("La app aún está arrancando.".into()))
+    }
+
     fn lock_for(&self, path: &str) -> Arc<Mutex<()>> {
         let mut m = self.locks.lock().unwrap_or_else(|e| e.into_inner());
         m.entry(path.to_owned()).or_default().clone()
@@ -37,8 +45,12 @@ async fn write<T: Send + 'static>(state: &AppState, path: String, f: impl FnOnce
 }
 
 fn config_file(app: &AppHandle) -> Res<PathBuf> {
+    config_path(app, "repos.json")
+}
+
+fn config_path(app: &AppHandle, name: &str) -> Res<PathBuf> {
     let dir = app.path().app_config_dir().map_err(|e| Error::Git(e.to_string()))?;
-    Ok(dir.join("repos.json"))
+    Ok(dir.join(name))
 }
 
 /// Las operaciones de git bloquean: se ejecutan fuera del hilo de la interfaz.
@@ -211,6 +223,73 @@ async fn rename_branch(state: State<'_, AppState>, path: String, old: String, ne
     write(&state, path, move |p| actions::rename_branch(p, &old, &new)).await
 }
 
+// ---------- Run ----------
+
+#[tauri::command]
+fn run_all_info(state: State<'_, AppState>) -> Res<Vec<(String, RunInfo)>> {
+    Ok(state.runner()?.all_info())
+}
+
+#[tauri::command]
+fn run_logs(state: State<'_, AppState>, path: String, since: u64) -> Res<RunLog> {
+    Ok(state.runner()?.logs(&path, since))
+}
+
+#[tauri::command]
+fn run_suggest(path: String) -> Option<String> {
+    runner::suggest(Path::new(&path))
+}
+
+#[tauri::command]
+fn run_start(state: State<'_, AppState>, path: String, command: String) -> Res<()> {
+    state.runner()?.start(&path, &command)
+}
+
+#[tauri::command]
+async fn run_stop(state: State<'_, AppState>, path: String) -> Res<()> {
+    let r = state.runner()?;
+    blocking(move || r.stop(&path)).await
+}
+
+#[tauri::command]
+async fn run_restart(state: State<'_, AppState>, path: String, command: String) -> Res<()> {
+    let r = state.runner()?;
+    blocking(move || r.restart(&path, &command)).await
+}
+
+#[tauri::command]
+fn run_clear(state: State<'_, AppState>, path: String) -> Res<()> {
+    state.runner()?.clear(&path);
+    Ok(())
+}
+
+#[tauri::command]
+fn run_commands(app: AppHandle) -> Res<std::collections::BTreeMap<String, String>> {
+    Ok(store::load_commands(&config_path(&app, "commands.json")?))
+}
+
+#[tauri::command]
+fn run_save_command(app: AppHandle, path: String, command: String) -> Res<std::collections::BTreeMap<String, String>> {
+    store::save_command(&config_path(&app, "commands.json")?, &path, &command)
+}
+
+// ---------- Archivos .env ----------
+
+#[tauri::command]
+async fn env_list(path: String) -> Res<Vec<EnvFile>> {
+    blocking(move || envfile::list(Path::new(&path))).await
+}
+
+#[tauri::command]
+async fn env_read(path: String, file: String) -> Res<EnvContent> {
+    blocking(move || envfile::read(Path::new(&path), &file)).await
+}
+
+#[tauri::command]
+async fn env_write(path: String, file: String, content: String) -> Res<EnvContent> {
+    blocking(move || envfile::write(Path::new(&path), &file, &content)).await
+}
+
 /// Vigila un único repo a la vez (el que está abierto). `None` deja de vigilar.
 #[tauri::command]
 fn watch_repo(app: AppHandle, state: State<'_, AppState>, path: Option<String>) -> Res<()> {
@@ -224,14 +303,34 @@ fn watch_repo(app: AppHandle, state: State<'_, AppState>, path: Option<String>) 
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .manage(AppState::default())
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let sink: runner::Sink = Arc::new(move |ev: Event| {
+                let _ = handle.emit("run-event", &ev);
+            });
+            let _ = app.state::<AppState>().runner.set(Arc::new(Runner::new(sink)));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             core_version, list_repos, add_repo, add_folder, remove_repo, repo_status, repo_graph, commit_detail, file_diff, watch_repo, stage, unstage, discard,
             delete_untracked, commit, undo_commit, fetch, pull, push, stash_list, stash_save, stash_apply, stash_drop, merge,
-            merge_abort, tag_create, tag_delete, branches, switch_branch, create_branch, delete_branch, rename_branch
+            merge_abort, tag_create, tag_delete, branches, switch_branch, create_branch, delete_branch, rename_branch,
+            run_all_info, run_logs, run_suggest, run_start, run_stop, run_restart, run_clear, run_commands, run_save_command,
+            env_list, env_read, env_write
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("error al arrancar Branchview");
+
+    app.run(|app, event| {
+        // Al salir se cierran todos los procesos lanzados desde la app (y sus hijos).
+        if let tauri::RunEvent::Exit = event
+            && let Ok(r) = app.state::<AppState>().runner()
+        {
+            r.stop_all();
+        }
+    });
 }

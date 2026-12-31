@@ -1,6 +1,8 @@
 import { api } from '../../api';
 import { useRepos } from '../../stores/repos';
 import { ask, toast } from '../../ui';
+import { useRun } from '../../stores/run';
+import { useUi } from '../../stores/ui';
 import { usePalette } from './store';
 
 /** Un comando se declara una vez: la paleta, los atajos y los menús lo usan. */
@@ -18,6 +20,7 @@ export interface Command {
 const s = () => useRepos.getState();
 const status = () => (s().current ? s().statuses[s().current!] : undefined);
 const hasRepo = () => !!s().current;
+const running = () => !!(s().current && useRun.getState().infos[s().current!]?.running);
 const hasUpstream = () => !!status()?.upstream;
 
 export const commands: Command[] = [
@@ -54,6 +57,13 @@ export const commands: Command[] = [
     else await s().stashApply(0, true);
   } },
   { id: 'stash.view', title: 'Ver los stash', group: 'Stash', when: hasRepo, run: () => { s().clearSelection(); s().setTab('stash'); } },
+
+  { id: 'run.start', title: 'Iniciar el proyecto (Run)', group: 'Run', when: () => hasRepo() && !running(), run: () => useRun.getState().start(s().current!) },
+  { id: 'run.stop', title: 'Detener el proyecto', group: 'Run', when: running, run: () => useRun.getState().stop(s().current!) },
+  { id: 'run.restart', title: 'Reiniciar el proyecto', group: 'Run', when: running, run: () => useRun.getState().restart(s().current!) },
+  { id: 'view.run', title: 'Ver el log de Run', group: 'Vistas', shortcut: 'mod+shift+r', when: hasRepo, run: () => useUi.getState().setView('run') },
+  { id: 'view.env', title: 'Editar archivos .env', group: 'Vistas', when: hasRepo, run: () => useUi.getState().setView('env') },
+  { id: 'view.history', title: 'Ver el historial', group: 'Vistas', when: hasRepo, run: () => useUi.getState().setView('history') },
 
   { id: 'repo.switch', title: 'Cambiar de repositorio…', group: 'Repositorios', shortcut: 'mod+shift+o', run: () => usePalette.getState().open('repos') },
   { id: 'repo.add', title: 'Añadir un repositorio…', group: 'Repositorios', run: () => s().addRepo() },

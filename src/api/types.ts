@@ -80,3 +80,23 @@ export interface StashEntry { index: number; message: string; time: number }
 
 export type ErrorCode = 'not-a-repo' | 'io' | 'git' | 'cli' | 'invalid';
 export interface ApiError { code: ErrorCode; message: string }
+
+export interface RunInfo {
+  running: boolean;
+  stopping: boolean;
+  pid: number | null;
+  /** Milisegundos Unix. */
+  startedAt: number | null;
+  code: number | null;
+  signal: number | null;
+  runCommand: string | null;
+  url: string | null;
+}
+export interface RunLine { id: number; s: 'out' | 'err' | 'sys'; t: string }
+export interface RunLog { info: RunInfo; lines: RunLine[]; skipped: number; next: number }
+export type RunEvent =
+  | { kind: 'lines'; path: string; lines: RunLine[] }
+  | { kind: 'state'; path: string; info: RunInfo };
+
+export interface EnvFile { file: string; ignored: boolean }
+export interface EnvContent { file: string; content: string; ignored: boolean }

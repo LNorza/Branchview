@@ -24,6 +24,7 @@ pub fn run(repo: &Path, args: &[&str], timeout: Duration) -> Result<String> {
         .env("GIT_SEQUENCE_EDITOR", "true")
         // Mensajes en inglés: la interfaz los reconoce para explicarlos en español.
         .env("LC_ALL", "C")
+        .env("PATH", crate::shellenv::path())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

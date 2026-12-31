@@ -10,7 +10,11 @@ import { usePalette } from './features/palette/store';
 import { GraphView } from './features/graph/GraphView';
 import { StashPanel } from './features/changes/StashPanel';
 import { SyncButton } from './features/repo/SyncButton';
+import { EnvView } from './features/env/EnvView';
+import { RunView } from './features/run/RunView';
 import { RepoList } from './features/sidebar/RepoList';
+import { useRun } from './stores/run';
+import { useUi } from './stores/ui';
 import { cn } from './lib/cn';
 import { Button, EmptyState, FeedbackHost, Toaster, TooltipProvider } from './ui';
 
@@ -19,16 +23,21 @@ export function App() {
 
   useEffect(() => {
     void init();
+    void useRun.getState().init();
+    const unRun = api.onRunEvent((e) => useRun.getState().apply(e));
     // El vigilante avisa de cambios en disco; al volver a la ventana también se relee.
     const un = api.onRepoChanged((p) => { if (p === useRepos.getState().current) void refresh(); });
     const onFocus = () => void refresh();
     window.addEventListener('focus', onFocus);
-    return () => { void un.then((f) => f()); window.removeEventListener('focus', onFocus); };
+    return () => { void un.then((f) => f()); void unRun.then((f) => f()); window.removeEventListener('focus', onFocus); };
   }, [init, refresh]);
 
   const st = current ? statuses[current] : undefined;
   const name = repos.find((r) => r.path === current)?.name;
   const detail = selection?.kind === 'file' ? diff : commit;
+  const view = useUi((u) => u.view);
+  const setView = useUi((u) => u.setView);
+  const running = useRun((r) => (current ? r.infos[current]?.running : false));
   const total = st ? st.staged.length + st.unstaged.length + st.untracked.length + st.conflicts.length : 0;
 
   return (
@@ -55,7 +64,17 @@ export function App() {
         ) : (
           <main className="grid min-h-0 flex-1 grid-cols-[220px_minmax(300px,1fr)_minmax(300px,420px)]">
             <aside className="border-r border-line bg-surface"><RepoList /></aside>
-            <section className="min-w-0 border-r border-line"><GraphView /></section>
+            <section className="flex min-h-0 min-w-0 flex-col border-r border-line">
+              <nav className="flex shrink-0 gap-1 border-b border-line px-2 pt-1.5" aria-label="Vista central">
+                {([['history', 'Historial'], ['run', 'Run'], ['env', 'Env']] as const).map(([id, label]) => (
+                  <button key={id} aria-pressed={view === id} onClick={() => setView(id)}
+                    className={cn('-mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-1.5 text-base', view === id ? 'border-accent text-fg' : 'border-transparent text-fg-muted hover:text-fg')}>
+                    {label}{id === 'run' && running && <span className="size-1.5 rounded-full bg-success" aria-label="En ejecución" />}
+                  </button>
+                ))}
+              </nav>
+              <div className="min-h-0 flex-1">{view === 'history' ? <GraphView /> : view === 'run' ? <RunView /> : <EnvView />}</div>
+            </section>
             <section className="flex min-h-0 min-w-0 flex-col bg-surface">
               {selection && detail ? (
                 <div className="min-h-0 flex-1 overflow-auto">

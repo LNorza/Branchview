@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.10.0
+
+Run y Env, ahora en el núcleo Rust.
+
+- **Run:** pestaña con el comando del repo (se sugiere `npm/pnpm/yarn/bun run dev`, `cargo run` o `go run .` según el proyecto), **Iniciar**, **Reiniciar** y **Detener**, estado («en ejecución desde hace 3 min», «terminó con error (código 1)»), botón **Abrir localhost:PUERTO** cuando el proceso imprime una dirección local, filtro, **Copiar** y **Limpiar**. Al guardar un comando nuevo se pide confirmación porque se ejecuta en tu equipo.
+- **Controles en la lista de repos:** Iniciar, Reiniciar y Detener al pasar el cursor, y `▶ :PUERTO` mientras corre; varios repos a la vez, uno por repo.
+- **Log en vivo con colores:** la salida llega por eventos en lotes (sin sondeo), con los colores ANSI de la terminal adaptados al tema, hasta 5000 líneas por repo y renderizado virtualizado.
+- **Detener de verdad:** el proceso corre en su propio grupo y se detiene con todos sus hijos (SIGTERM y, si no cede en 5 s, SIGKILL; `taskkill /T` en Windows), así no queda nada ocupando el puerto. Todos se cierran al salir de la app.
+- **PATH del shell de login:** `node`, `npm`, `pnpm`, `cargo` o el `git` de Homebrew se encuentran aunque abras la app desde el menú.
+- **Env:** editor de archivos `.env` (raíz y hasta 3 niveles), crear archivos nuevos, avisa si no están en `.gitignore`, `Ctrl+S` para guardar. Guarda de forma atómica conservando permisos (0600 si es nuevo); rechaza rutas fuera del repo, nombres que no sean `.env*` y enlaces simbólicos.
+- **Paleta:** comandos para iniciar, detener y reiniciar el proyecto y para cambiar de vista (`Ctrl+Shift+R` abre Run).
+- **Vistas centrales:** Historial, Run y Env en pestañas sobre la columna central.
+
 ## 0.9.0
 
 Ramas dinámicas y paleta de comandos.

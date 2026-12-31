@@ -1,7 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
-import type { ApiError, CommitDetail, DiffSide, FileDiff, Graph, RepoEntry, RepoStatus, StashEntry, BranchInfo } from './types';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import type { ApiError, CommitDetail, DiffSide, FileDiff, Graph, RepoEntry, RepoStatus, StashEntry, BranchInfo, RunInfo, RunLog, RunEvent, EnvFile, EnvContent } from './types';
 
 /** Mensaje legible de cualquier error de la IPC (los del núcleo llegan como `{ code, message }`). */
 export function errorMessage(e: unknown): string {
@@ -46,6 +47,21 @@ export const api = {
   createBranch: (path: string, name: string, from: string | null, switchTo: boolean) => invoke<void>('create_branch', { path, name, from, switchTo }),
   deleteBranch: (path: string, name: string, force: boolean) => invoke<void>('delete_branch', { path, name, force }),
   renameBranch: (path: string, old: string, name: string) => invoke<void>('rename_branch', { path, old, new: name }),
+  runAllInfo: () => invoke<[string, RunInfo][]>('run_all_info'),
+  runLogs: (path: string, since: number) => invoke<RunLog>('run_logs', { path, since }),
+  runSuggest: (path: string) => invoke<string | null>('run_suggest', { path }),
+  runStart: (path: string, command: string) => invoke<void>('run_start', { path, command }),
+  runStop: (path: string) => invoke<void>('run_stop', { path }),
+  runRestart: (path: string, command: string) => invoke<void>('run_restart', { path, command }),
+  runClear: (path: string) => invoke<void>('run_clear', { path }),
+  runCommands: () => invoke<Record<string, string>>('run_commands'),
+  runSaveCommand: (path: string, command: string) => invoke<Record<string, string>>('run_save_command', { path, command }),
+  onRunEvent: (cb: (e: RunEvent) => void) => listen<RunEvent>('run-event', (e) => cb(e.payload)),
+  envList: (path: string) => invoke<EnvFile[]>('env_list', { path }),
+  envRead: (path: string, file: string) => invoke<EnvContent>('env_read', { path, file }),
+  envWrite: (path: string, file: string, content: string) => invoke<EnvContent>('env_write', { path, file, content }),
+  /** Abre una dirección local en el navegador; solo http(s) (el permiso de Tauri lo limita a localhost). */
+  openLocal: (url: string) => (/^https?:\/\//.test(url) ? openUrl(url) : Promise.reject(new Error('Dirección no permitida'))),
   watch: (path: string | null) => invoke<void>('watch_repo', { path }),
   /** Abre el selector de carpetas del sistema. */
   pickFolder: async (): Promise<string | null> => {

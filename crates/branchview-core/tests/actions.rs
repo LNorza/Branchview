@@ -353,3 +353,15 @@ fn ir_a_un_commit_deja_head_desacoplado() {
     actions::switch(d.path(), &actions::Switch { name: &id, remote: false, detach: true, auto_stash: false }).unwrap();
     assert!(repo::status(d.path()).unwrap().branch.is_none());
 }
+
+#[test]
+fn comandos_de_ejecucion_se_guardan_por_repo_y_vacio_borra() {
+    let d = TempDir::new().unwrap();
+    let f = d.path().join("c/commands.json");
+    assert!(branchview_core::store::load_commands(&f).is_empty());
+    branchview_core::store::save_command(&f, "/r1", "  npm run dev ").unwrap();
+    let m = branchview_core::store::save_command(&f, "/r2", "cargo run").unwrap();
+    assert_eq!(m["/r1"], "npm run dev");
+    let m = branchview_core::store::save_command(&f, "/r1", "").unwrap();
+    assert!(!m.contains_key("/r1") && m.len() == 1);
+}

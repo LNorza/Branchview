@@ -6,6 +6,9 @@ pub mod domain;
 pub mod error;
 pub mod lanes;
 pub mod repo;
+pub mod envfile;
+pub mod runner;
+pub mod shellenv;
 pub mod store;
 
 /// Versión del núcleo (la del workspace).

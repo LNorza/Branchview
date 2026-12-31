@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = ["crates/branchview-core", "src-tauri"]
+
+[workspace.package]
+version = "0.6.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.88"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
+
+# Rutas calientes (grafo, diffs): velocidad por encima del tamaño.
+[profile.release.package.branchview-core]
+opt-level = 3

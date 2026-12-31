@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.6.0
+
+Inicio de la reescritura hacia la 1.0: Tauri 2 + núcleo Rust + React. La app anterior (0.5) queda en la rama `legacy-0.5`.
+
+- **Nuevo stack:** workspace de Cargo con `crates/branchview-core` (lógica sin Tauri) y `src-tauri` (IPC); frontend con Vite, React 19 y Tailwind 4; pnpm.
+- **Sistema de diseño:** tema oscuro casi negro con acento cian; todos los tokens en `src/styles/tokens.css` y documentados en `DESIGN.md`.
+- **Componentes base:** botones, campos, casilla, diálogo, menús, tooltip con atajo, avisos con acción, estados vacíos y de carga.
+- **CI:** tipos, pruebas y build del frontend; pruebas y clippy de Rust en Linux, Windows y macOS.
+- **Retirado:** servidor Node, interfaz anterior y empaquetado con Electron (siguen en `legacy-0.5`).
+
 ## 0.5.0
 
 Interfaz pensada para entenderse sin saber git de memoria.

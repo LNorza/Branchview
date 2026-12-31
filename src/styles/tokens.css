@@ -1,0 +1,85 @@
+/*
+ * Tokens de diseño de Branchview: única fuente de verdad (ver DESIGN.md).
+ * La paleta por defecto de Tailwind está desactivada: un color fuera de este
+ * archivo no compila a ninguna clase. `static` emite las variables aunque
+ * ninguna clase las use (el canvas del grafo las lee con getComputedStyle).
+ */
+@theme static {
+  --color-*: initial;
+
+  /* Fondos: casi negro con un matiz frío casi imperceptible */
+  --color-canvas: #07090b;
+  --color-mid: #0b0e11;
+  --color-surface: #0f1317;
+  --color-raised: #151a20;
+  --color-raised-hover: #1b222a;
+  --color-line: rgb(255 255 255 / 0.07);
+  --color-line-strong: rgb(255 255 255 / 0.14);
+
+  /* Acento cian */
+  --color-accent: #22d3ee;
+  --color-accent-hover: #67e8f9;
+  --color-accent-active: #06b6d4;
+  --color-accent-soft: rgb(34 211 238 / 0.14);
+  --color-accent-faint: rgb(34 211 238 / 0.07);
+  --color-accent-fg: #021014;
+
+  /* Texto */
+  --color-fg: #f5f7fa;
+  --color-fg-secondary: #d3dae0;
+  --color-fg-muted: #8a96a1;
+  --color-fg-subtle: #5b6670;
+
+  /* Semánticos */
+  --color-success: #34d399;
+  --color-success-soft: rgb(52 211 153 / 0.14);
+  --color-warning: #fbbf24;
+  --color-warning-soft: rgb(251 191 36 / 0.14);
+  --color-danger: #fb7185;
+  --color-danger-soft: rgb(251 113 133 / 0.14);
+  --color-diff-add: #4ade80;
+  --color-diff-add-bg: rgb(74 222 128 / 0.09);
+  --color-diff-del: #fb7185;
+  --color-diff-del-bg: rgb(251 113 133 / 0.09);
+
+  /* Carriles del grafo: vecinos con buen contraste */
+  --color-lane-0: #22d3ee;
+  --color-lane-1: #a78bfa;
+  --color-lane-2: #fbbf24;
+  --color-lane-3: #34d399;
+  --color-lane-4: #f472b6;
+  --color-lane-5: #60a5fa;
+  --color-lane-6: #a3e635;
+  --color-lane-7: #fb923c;
+
+  /* Tipografía */
+  --font-sans: 'Inter Variable', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+  --text-2xs: 10px;
+  --text-2xs--line-height: 14px;
+  --text-xs: 11px;
+  --text-xs--line-height: 16px;
+  --text-sm: 12px;
+  --text-sm--line-height: 18px;
+  --text-base: 13px;
+  --text-base--line-height: 20px;
+  --text-md: 14px;
+  --text-md--line-height: 22px;
+  --text-lg: 16px;
+  --text-lg--line-height: 24px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+
+  /* Forma: el radio crece con el tamaño del elemento */
+  --radius-chip: 4px;
+  --radius-control: 6px;
+  --radius-panel: 10px;
+
+  --shadow-overlay: 0 12px 40px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.06);
+
+  /* Movimiento */
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --duration-fast: 150ms;
+  --duration-base: 200ms;
+  --duration-slow: 250ms;
+}

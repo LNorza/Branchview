@@ -1,4 +1,4 @@
-const RTF = new Intl.RelativeTimeFormat('es', { numeric: 'auto' });
+const RTF = new Intl.RelativeTimeFormat('es', { numeric: 'auto', style: 'short' });
 
 /** «hace 3 h», «ayer», «hace 2 sem»… a partir de segundos Unix. */
 export function relativeTime(sec: number, now = Date.now()): string {

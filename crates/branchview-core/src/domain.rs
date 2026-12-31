@@ -168,3 +168,20 @@ pub struct StashEntry {
     pub message: String,
     pub time: i64,
 }
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchInfo {
+    /// Nombre corto: `main` o `origin/main`.
+    pub name: String,
+    pub remote: bool,
+    pub is_head: bool,
+    pub upstream: Option<String>,
+    pub ahead: usize,
+    pub behind: usize,
+    /// Segundos Unix del último commit de la rama.
+    pub time: i64,
+    pub summary: String,
+    /// Solo remotas: ya existe una rama local con ese nombre.
+    pub has_local: bool,
+}

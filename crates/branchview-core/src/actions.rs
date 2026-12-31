@@ -165,6 +165,78 @@ fn valid_name(name: &str) -> Result<&str> {
     Ok(n)
 }
 
+/// Qué cambiar y cómo.
+pub struct Switch<'a> {
+    pub name: &'a str,
+    /// Es una rama remota (`origin/x`): se crea una local que la sigue.
+    pub remote: bool,
+    /// Ir a un commit sin rama (HEAD desacoplado).
+    pub detach: bool,
+    /// Guardar antes los cambios en un stash y dejar el árbol limpio.
+    pub auto_stash: bool,
+}
+
+/// Prefijo de los stash que crea la app al cambiar de rama; permite ofrecer recuperarlos al volver.
+pub const AUTO_STASH: &str = "branchview: cambios en ";
+
+/// Cambia de rama. Con `auto_stash`, si el cambio falla los cambios guardados se restauran.
+pub fn switch(path: &Path, sw: &Switch) -> Result<()> {
+    let name = valid_name(sw.name)?;
+    let mut args = vec!["switch"];
+    if sw.detach {
+        args.push("--detach");
+    } else if sw.remote {
+        args.push("--track");
+    }
+    args.push(name);
+
+    let stashed = if sw.auto_stash {
+        let st = repo::status(path)?;
+        let label = st.branch.or(st.head).unwrap_or_else(|| "HEAD".into());
+        let before = stash_list(path)?.len();
+        cli::run(path, &["stash", "push", "-u", "-m", &format!("{AUTO_STASH}{label}")], SHORT)?;
+        stash_list(path)?.len() > before // si no había nada que guardar, no se creó stash
+    } else {
+        false
+    };
+
+    match cli::run(path, &args, SHORT) {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            if stashed {
+                let _ = cli::run(path, &["stash", "pop"], SHORT); // volver a como estaba
+            }
+            Err(e)
+        }
+    }
+}
+
+/// Crea una rama (opcionalmente desde otro punto) y, si se pide, cambia a ella.
+pub fn create_branch(path: &Path, name: &str, from: Option<&str>, switch_to: bool) -> Result<()> {
+    let n = valid_name(name)?;
+    let mut args = vec![if switch_to { "switch" } else { "branch" }];
+    if switch_to {
+        args.push("-c");
+    }
+    args.push(n);
+    if let Some(f) = from {
+        args.push(valid_name(f)?);
+    }
+    cli::run(path, &args, SHORT)?;
+    Ok(())
+}
+
+/// Elimina una rama local. Sin `force`, git se niega si tiene commits que no están en otra rama.
+pub fn delete_branch(path: &Path, name: &str, force: bool) -> Result<()> {
+    cli::run(path, &["branch", if force { "-D" } else { "-d" }, valid_name(name)?], SHORT)?;
+    Ok(())
+}
+
+pub fn rename_branch(path: &Path, old: &str, new: &str) -> Result<()> {
+    cli::run(path, &["branch", "-m", valid_name(old)?, valid_name(new)?], SHORT)?;
+    Ok(())
+}
+
 pub fn merge(path: &Path, branch: &str) -> Result<()> {
     let b = valid_name(branch)?;
     cli::run(path, &["merge", "--no-edit", b], HOOKS)?;

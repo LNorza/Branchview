@@ -1,8 +1,8 @@
 import { create } from 'zustand';
 import { api, errorCode, errorMessage } from '../api';
-import type { CommitDetail, DiffSide, FileDiff, Graph, RepoEntry, RepoStatus, StashEntry } from '../api/types';
+import type { BranchInfo, CommitDetail, DiffSide, FileDiff, Graph, RepoEntry, RepoStatus, StashEntry } from '../api/types';
 import { explainGitError } from '../lib/explain';
-import { confirm, showErrorDialog, toast } from '../ui';
+import { ask, choose, confirm, showErrorDialog, toast } from '../ui';
 
 export type Selection =
   | { kind: 'commit'; id: string }
@@ -42,6 +42,17 @@ interface State {
   stashSave: (message: string, untracked: boolean) => Promise<void>;
   stashApply: (index: number, pop: boolean) => Promise<void>;
   stashDrop: (index: number) => Promise<void>;
+
+  branches: BranchInfo[];
+  loadBranches: () => Promise<void>;
+  /** Cambia de rama (o va a un commit); si hay cambios sin guardar pregunta qué hacer con ellos. */
+  switchTo: (target: { name: string; remote?: boolean; detach?: boolean }) => Promise<boolean>;
+  createBranch: (name?: string, from?: string | null) => Promise<void>;
+  deleteBranch: (name: string) => Promise<void>;
+  renameBranch: () => Promise<void>;
+  mergeBranch: (name: string) => Promise<void>;
+  createTag: (target: string) => Promise<void>;
+  deleteTag: (name: string) => Promise<void>;
 
   init: () => Promise<void>;
   addRepo: () => Promise<void>;
@@ -85,6 +96,7 @@ export const useRepos = create<State>((set, get) => ({
   tab: 'changes',
   stashes: [],
   busy: null,
+  branches: [],
 
   setTab: (tab) => {
     set({ tab });
@@ -244,6 +256,108 @@ export const useRepos = create<State>((set, get) => ({
     const ok = await confirm({ title: 'Eliminar stash', description: 'Se borrará este stash y no se podrá recuperar.', confirmLabel: 'Eliminar', danger: true });
     if (ok) await run(set, get, 'Eliminando stash', (p) => api.stashDrop(p, index));
   },
+
+  loadBranches: async () => {
+    const { current } = get();
+    if (!current) return;
+    const branches = await guard(() => api.branches(current));
+    if (branches && get().current === current) set({ branches });
+  },
+
+  switchTo: async (target) => {
+    const { current, statuses } = get();
+    const st = current ? statuses[current] : undefined;
+    if (!current || !st) return false;
+    if (!target.detach && target.name === st.branch) return true;
+    if (st.state) {
+      toast.error(`Hay un ${st.state} a medias: termínalo o cancélalo antes de cambiar de rama.`);
+      return false;
+    }
+    const dirty = st.staged.length + st.unstaged.length + st.untracked.length + st.conflicts.length > 0;
+    let autoStash = false;
+    if (dirty) {
+      const pick = await choose({
+        title: `Cambiar a «${target.name}»`,
+        description: 'Tienes cambios sin guardar en un commit. ¿Qué hacemos con ellos?',
+        options: [
+          { id: 'stash', label: 'Guardarlos en stash y cambiar' },
+          { id: 'carry', label: 'Llevarlos conmigo', variant: 'primary' },
+        ],
+      });
+      if (!pick) return false;
+      autoStash = pick === 'stash';
+    }
+    const from = st.branch;
+    const ok = await run(set, get, 'Cambiando de rama', (p) => api.switchBranch(p, target.name, { ...target, autoStash }),
+      { title: `No se pudo cambiar a «${target.name}»` });
+    if (!ok) return false;
+    void get().loadBranches();
+    const name = target.remote ? target.name.slice(target.name.indexOf('/') + 1) : target.name;
+    toast.info(`Ahora estás en «${name}»`, from ? { action: { label: `Volver a «${from}»`, run: () => void get().switchTo({ name: from }) } } : undefined);
+    // Si al irse de esta rama se guardaron sus cambios, se ofrece recuperarlos.
+    const stashes = await api.stashList(current).catch(() => [] as StashEntry[]);
+    const mine = stashes.find((x) => x.message.includes(`branchview: cambios en ${name}`));
+    if (mine) toast.info(`Tenías cambios guardados en «${name}»`, { action: { label: 'Recuperarlos', run: () => void get().stashApply(mine.index, true) } });
+    return true;
+  },
+
+  createBranch: async (name, from) => {
+    const n = name ?? (await ask({ title: 'Nueva rama', label: from ? `Nombre de la rama (parte de ${from.slice(0, 7)})` : 'Nombre de la rama', placeholder: 'feature/mi-rama', confirmLabel: 'Crear y cambiar' }));
+    if (!n) return;
+    // Crear la rama desde donde estás conserva los cambios sin tocarlos: no hace falta preguntar.
+    if (await run(set, get, 'Creando rama', (p) => api.createBranch(p, n, from ?? null, true), { title: 'No se pudo crear la rama' })) {
+      toast.success(`Rama «${n}» creada`);
+      void get().loadBranches();
+    }
+  },
+
+  deleteBranch: async (name) => {
+    const b = get().branches.find((x) => x.name === name);
+    const ok = await confirm({
+      title: `Eliminar la rama «${name}»`,
+      description: b && b.ahead > 0 ? `Tiene ${b.ahead} commit(s) sin subir que pueden perderse si no están en otra rama.` : 'Se elimina la rama local; los commits que estén en otras ramas no se tocan.',
+      confirmLabel: 'Eliminar rama',
+      danger: true,
+    });
+    if (!ok) return;
+    const path = get().current;
+    if (!path) return;
+    // Sin forzar primero: si git avisa de commits sin fusionar, se pide una confirmación aparte.
+    try {
+      await run2(set, get, 'Eliminando rama', () => api.deleteBranch(path, name, false));
+    } catch (e) {
+      if (/not fully merged/i.test(errorMessage(e))) {
+        const force = await confirm({ title: 'Commits sin fusionar', description: `«${name}» tiene commits que no están en ninguna otra rama. Si la eliminas se perderán.`, confirmLabel: 'Eliminar de todos modos', danger: true });
+        if (force) await run(set, get, 'Eliminando rama', (p) => api.deleteBranch(p, name, true));
+      } else report(e, 'No se pudo eliminar la rama');
+    }
+    void get().loadBranches();
+  },
+
+  renameBranch: async () => {
+    const cur = get().current ? get().statuses[get().current!]?.branch : null;
+    if (!cur) return;
+    const n = await ask({ title: `Renombrar «${cur}»`, label: 'Nuevo nombre', initial: cur, confirmLabel: 'Renombrar' });
+    if (!n || n === cur) return;
+    if (await run(set, get, 'Renombrando', (p) => api.renameBranch(p, cur, n), { title: 'No se pudo renombrar' })) void get().loadBranches();
+  },
+
+  createTag: async (target) => {
+    const n = await ask({ title: 'Nueva etiqueta', label: `Nombre de la etiqueta (en ${target.slice(0, 7)})`, placeholder: 'v1.0.0', confirmLabel: 'Crear etiqueta' });
+    if (n && (await run(set, get, 'Creando etiqueta', (p) => api.tagCreate(p, n, target), { title: 'No se pudo crear la etiqueta' }))) toast.success(`Etiqueta «${n}» creada`);
+  },
+
+  deleteTag: async (name) => {
+    const ok = await confirm({ title: `Eliminar la etiqueta «${name}»`, description: 'Solo se borra la etiqueta local; los commits no se tocan.', confirmLabel: 'Eliminar etiqueta', danger: true });
+    if (ok) await run(set, get, 'Eliminando etiqueta', (p) => api.tagDelete(p, name));
+  },
+
+  mergeBranch: async (name) => {
+    const st = get().current ? get().statuses[get().current!] : undefined;
+    if (!st?.branch) return;
+    const ok = await confirm({ title: `Fusionar «${name}» en «${st.branch}»`, description: `Los commits de «${name}» se incorporan a «${st.branch}». Si hay conflictos, se te indicará cómo resolverlos.`, confirmLabel: 'Fusionar' });
+    if (ok && (await run(set, get, 'Fusionando', (p) => api.merge(p, name), { title: `No se pudo fusionar «${name}»` }))) toast.success(`«${name}» fusionada en «${st.branch}»`);
+  },
 }));
 
 type Set = (partial: Partial<State>) => void;
@@ -272,5 +386,19 @@ async function run(
       await get().refresh();
       if (get().tab === 'stash') await get().loadStashes();
     }
+  }
+}
+
+
+/** Como `run`, pero deja que el error llegue al llamador (para reintentar con otras opciones). */
+async function run2(set: Set, get: () => State, label: string, fn: () => Promise<unknown>): Promise<void> {
+  if (get().busy) return;
+  const path = get().current;
+  set({ busy: label });
+  try {
+    await fn();
+  } finally {
+    set({ busy: null });
+    if (get().current === path) await get().refresh();
   }
 }

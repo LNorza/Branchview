@@ -243,3 +243,113 @@ fn un_proceso_que_se_pasa_del_limite_se_cancela() {
         assert!(matches!(e, Error::Cli(ref m) if m.contains("superó el límite")), "{e}");
     }
 }
+
+fn dos_ramas() -> TempDir {
+    let d = repo_con_commit();
+    git(d.path(), &["branch", "otra"]);
+    d
+}
+
+#[test]
+fn lista_de_ramas_marca_la_actual_y_las_remotas() {
+    let root = TempDir::new().unwrap();
+    let bare = root.path().join("s.git");
+    fs::create_dir(&bare).unwrap();
+    git(&bare, &["init", "-q", "--bare", "-b", "main"]);
+    let a = root.path().join("a");
+    fs::create_dir(&a).unwrap();
+    init(&a);
+    git(&a, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    write(&a, "f", "1");
+    git(&a, &["add", "."]);
+    git(&a, &["commit", "-qm", "uno"]);
+    git(&a, &["push", "-q", "-u", "origin", "main"]);
+    git(&a, &["branch", "solo-local"]);
+    git(&a, &["push", "-q", "origin", "main:remota"]);
+    git(&a, &["fetch", "-q"]);
+
+    let bs = repo::branches(&a).unwrap();
+    assert!(bs[0].is_head && bs[0].name == "main" && !bs[0].remote);
+    assert_eq!(bs[0].upstream.as_deref(), Some("origin/main"));
+    assert!(bs.iter().any(|b| b.name == "solo-local" && !b.remote));
+    let r = bs.iter().find(|b| b.name == "origin/remota").unwrap();
+    assert!(r.remote && !r.has_local);
+    assert!(bs.iter().find(|b| b.name == "origin/main").unwrap().has_local);
+    assert!(!bs.iter().any(|b| b.name.ends_with("/HEAD")));
+
+    // cambiar a una remota crea la local que la sigue
+    actions::switch(&a, &actions::Switch { name: "origin/remota", remote: true, detach: false, auto_stash: false }).unwrap();
+    let st = repo::status(&a).unwrap();
+    assert_eq!(st.branch.as_deref(), Some("remota"));
+    assert_eq!(st.upstream.as_deref(), Some("origin/remota"));
+}
+
+#[test]
+fn cambiar_de_rama_lleva_los_cambios_si_no_chocan() {
+    let d = dos_ramas();
+    write(d.path(), "nuevo.txt", "wip\n");
+    actions::switch(d.path(), &actions::Switch { name: "otra", remote: false, detach: false, auto_stash: false }).unwrap();
+    let st = repo::status(d.path()).unwrap();
+    assert_eq!(st.branch.as_deref(), Some("otra"));
+    assert_eq!(st.untracked.len(), 1); // el archivo viajó con nosotros
+}
+
+#[test]
+fn auto_stash_guarda_cambios_y_deja_el_arbol_limpio() {
+    let d = dos_ramas();
+    write(d.path(), "a.txt", "wip\n");
+    write(d.path(), "nuevo.txt", "x\n");
+    actions::switch(d.path(), &actions::Switch { name: "otra", remote: false, detach: false, auto_stash: true }).unwrap();
+    let st = repo::status(d.path()).unwrap();
+    assert_eq!(st.branch.as_deref(), Some("otra"));
+    assert!(st.unstaged.is_empty() && st.untracked.is_empty());
+    let list = actions::stash_list(d.path()).unwrap();
+    assert_eq!(list.len(), 1);
+    assert!(list[0].message.contains(&format!("{}main", actions::AUTO_STASH)));
+}
+
+#[test]
+fn si_el_cambio_falla_el_auto_stash_se_restaura() {
+    let d = dos_ramas();
+    write(d.path(), "a.txt", "wip\n");
+    let e = actions::switch(d.path(), &actions::Switch { name: "no-existe", remote: false, detach: false, auto_stash: true }).unwrap_err();
+    assert!(matches!(e, Error::Cli(_)));
+    assert!(actions::stash_list(d.path()).unwrap().is_empty());
+    assert_eq!(repo::status(d.path()).unwrap().unstaged.len(), 1); // el cambio sigue en su sitio
+}
+
+#[test]
+fn sin_cambios_el_auto_stash_no_crea_nada() {
+    let d = dos_ramas();
+    actions::switch(d.path(), &actions::Switch { name: "otra", remote: false, detach: false, auto_stash: true }).unwrap();
+    assert!(actions::stash_list(d.path()).unwrap().is_empty());
+}
+
+#[test]
+fn crear_cambiar_renombrar_y_borrar_ramas() {
+    let d = repo_con_commit();
+    actions::create_branch(d.path(), "feat", None, true).unwrap();
+    assert_eq!(repo::status(d.path()).unwrap().branch.as_deref(), Some("feat"));
+    actions::create_branch(d.path(), "aparte", Some("main"), false).unwrap();
+    actions::rename_branch(d.path(), "aparte", "otra").unwrap();
+    assert!(repo::branches(d.path()).unwrap().iter().any(|b| b.name == "otra"));
+
+    // una rama con commits propios exige force
+    write(d.path(), "z.txt", "z");
+    git(d.path(), &["add", "."]);
+    git(d.path(), &["commit", "-qm", "solo en feat"]);
+    git(d.path(), &["switch", "-q", "main"]);
+    assert!(actions::delete_branch(d.path(), "feat", false).is_err());
+    actions::delete_branch(d.path(), "feat", true).unwrap();
+    actions::delete_branch(d.path(), "otra", false).unwrap();
+    assert_eq!(repo::branches(d.path()).unwrap().len(), 1);
+    assert!(actions::create_branch(d.path(), "--mala", None, false).is_err());
+}
+
+#[test]
+fn ir_a_un_commit_deja_head_desacoplado() {
+    let d = repo_con_commit();
+    let id = repo::graph(d.path(), 1).unwrap().rows[0].id.clone();
+    actions::switch(d.path(), &actions::Switch { name: &id, remote: false, detach: true, auto_stash: false }).unwrap();
+    assert!(repo::status(d.path()).unwrap().branch.is_none());
+}

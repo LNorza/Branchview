@@ -64,6 +64,18 @@ export interface CommitDetail {
 }
 export type DiffSide = 'staged' | 'unstaged' | 'untracked';
 
+export interface BranchInfo {
+  name: string;
+  remote: boolean;
+  isHead: boolean;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  time: number;
+  summary: string;
+  hasLocal: boolean;
+}
+
 export interface StashEntry { index: number; message: string; time: number }
 
 export type ErrorCode = 'not-a-repo' | 'io' | 'git' | 'cli' | 'invalid';

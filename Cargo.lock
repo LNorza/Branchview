@@ -147,7 +147,7 @@ dependencies = [
 
 [[package]]
 name = "branchview"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "branchview-core",
  "notify",
@@ -161,7 +161,7 @@ dependencies = [
 
 [[package]]
 name = "branchview-core"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "git2",
  "serde",

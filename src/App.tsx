@@ -5,6 +5,8 @@ import { useRepos } from './stores/repos';
 import { ChangesPanel } from './features/changes/ChangesPanel';
 import { CommitPanel } from './features/changes/CommitPanel';
 import { DiffView } from './features/diff/DiffView';
+import { CommandPalette } from './features/palette/CommandPalette';
+import { usePalette } from './features/palette/store';
 import { GraphView } from './features/graph/GraphView';
 import { StashPanel } from './features/changes/StashPanel';
 import { SyncButton } from './features/repo/SyncButton';
@@ -35,14 +37,23 @@ export function App() {
         <header className="flex h-10 shrink-0 items-center gap-3 border-b border-line bg-mid px-3">
           <GitBranch className="size-4 text-accent" aria-hidden />
           <span className="font-semibold text-fg">{name ?? 'Branchview'}</span>
-          {st?.branch && <span className="rounded-chip border border-accent/40 bg-accent-soft px-1.5 font-mono text-xs text-accent">{st.branch}</span>}
+          {st && (
+            <button
+              onClick={() => usePalette.getState().open('branches')}
+              title="Cambiar de rama (Ctrl+B)"
+              className="flex items-center gap-1.5 rounded-control border border-accent/40 bg-accent-soft px-2 py-0.5 font-mono text-xs text-accent hover:bg-accent/20"
+            >
+              <GitBranch className="size-3" aria-hidden />{st.branch ?? 'sin rama'}
+              <span className="text-accent/60" aria-hidden>▾</span>
+            </button>
+          )}
           <span className="flex-1" />
           <SyncButton />
         </header>
         {repos.length === 0 ? (
           <EmptyState title="añade tu primer repositorio" hint="Elige una carpeta con un repositorio git." action={<Button variant="primary" onClick={() => void addRepo()}>Añadir repositorio</Button>} />
         ) : (
-          <main className="grid min-h-0 flex-1 grid-cols-[240px_minmax(360px,1fr)_minmax(320px,440px)]">
+          <main className="grid min-h-0 flex-1 grid-cols-[220px_minmax(300px,1fr)_minmax(300px,420px)]">
             <aside className="border-r border-line bg-surface"><RepoList /></aside>
             <section className="min-w-0 border-r border-line"><GraphView /></section>
             <section className="flex min-h-0 min-w-0 flex-col bg-surface">
@@ -68,6 +79,7 @@ export function App() {
           </main>
         )}
       </div>
+      <CommandPalette />
       <FeedbackHost />
       <Toaster />
     </TooltipProvider>

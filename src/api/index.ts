@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
-import type { ApiError, CommitDetail, DiffSide, FileDiff, Graph, RepoEntry, RepoStatus, StashEntry } from './types';
+import type { ApiError, CommitDetail, DiffSide, FileDiff, Graph, RepoEntry, RepoStatus, StashEntry, BranchInfo } from './types';
 
 /** Mensaje legible de cualquier error de la IPC (los del núcleo llegan como `{ code, message }`). */
 export function errorMessage(e: unknown): string {
@@ -40,6 +40,12 @@ export const api = {
   mergeAbort: (path: string) => invoke<void>('merge_abort', { path }),
   tagCreate: (path: string, name: string, target?: string) => invoke<void>('tag_create', { path, name, target: target ?? null }),
   tagDelete: (path: string, name: string) => invoke<void>('tag_delete', { path, name }),
+  branches: (path: string) => invoke<BranchInfo[]>('branches', { path }),
+  switchBranch: (path: string, name: string, o: { remote?: boolean; detach?: boolean; autoStash?: boolean } = {}) =>
+    invoke<void>('switch_branch', { path, name, remote: !!o.remote, detach: !!o.detach, autoStash: !!o.autoStash }),
+  createBranch: (path: string, name: string, from: string | null, switchTo: boolean) => invoke<void>('create_branch', { path, name, from, switchTo }),
+  deleteBranch: (path: string, name: string, force: boolean) => invoke<void>('delete_branch', { path, name, force }),
+  renameBranch: (path: string, old: string, name: string) => invoke<void>('rename_branch', { path, old, new: name }),
   watch: (path: string | null) => invoke<void>('watch_repo', { path }),
   /** Abre el selector de carpetas del sistema. */
   pickFolder: async (): Promise<string | null> => {

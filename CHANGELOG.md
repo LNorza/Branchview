@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.9.0
+
+Ramas dinámicas y paleta de comandos.
+
+- **Paleta de comandos (`Ctrl+Shift+P`, `⌘⇧P` en macOS):** minimodal con búsqueda difusa y los atajos a la derecha. Comandos de ramas, sincronización (fetch, pull, pull --rebase, push, sincronizar), cambios (preparar todo, escribir el mensaje del commit), stash, repositorios y actualizar. Cada comando se declara una vez y alimenta la paleta y los atajos.
+- **Cambio de rama sin pestañas:** el selector de la cabecera y `Ctrl+B` abren la lista de ramas con búsqueda (locales y remotas sin copia local, con ↑↓ y antigüedad); escribir un nombre nuevo ofrece crearla. **Doble clic** en una rama del grafo (o en su etiqueta) cambia a ella.
+- **Menú contextual en el grafo:** cambiar a una rama, fusionarla en la actual, eliminarla, crear rama o etiqueta en ese commit, ir a un commit sin rama, eliminar etiquetas y copiar el hash.
+- **Cambios sin guardar al cambiar:** diálogo con «Guardarlos en stash y cambiar» o «Llevarlos conmigo». Si el cambio falla, el stash se restaura solo; al volver a la rama se ofrece recuperarlos. El aviso tras cambiar ofrece **Volver a «rama»**.
+- **Ramas:** crear (y cambiar), renombrar, fusionar y eliminar; si git avisa de commits sin fusionar, se pide una segunda confirmación antes de forzar.
+- **Mejorado:** el historial se adapta a ventanas estrechas (oculta hash y avatar) y las horas son más cortas («hace 3 sem.»).
+
 ## 0.8.0
 
 Acciones: ya se puede trabajar con git desde la app.

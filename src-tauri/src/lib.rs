@@ -186,6 +186,31 @@ async fn tag_delete(state: State<'_, AppState>, path: String, name: String) -> R
     write(&state, path, move |p| actions::tag_delete(p, &name)).await
 }
 
+#[tauri::command]
+async fn branches(path: String) -> Res<Vec<BranchInfo>> {
+    blocking(move || repo::branches(Path::new(&path))).await
+}
+
+#[tauri::command]
+async fn switch_branch(state: State<'_, AppState>, path: String, name: String, remote: bool, detach: bool, auto_stash: bool) -> Res<()> {
+    write(&state, path, move |p| actions::switch(p, &actions::Switch { name: &name, remote, detach, auto_stash })).await
+}
+
+#[tauri::command]
+async fn create_branch(state: State<'_, AppState>, path: String, name: String, from: Option<String>, switch_to: bool) -> Res<()> {
+    write(&state, path, move |p| actions::create_branch(p, &name, from.as_deref(), switch_to)).await
+}
+
+#[tauri::command]
+async fn delete_branch(state: State<'_, AppState>, path: String, name: String, force: bool) -> Res<()> {
+    write(&state, path, move |p| actions::delete_branch(p, &name, force)).await
+}
+
+#[tauri::command]
+async fn rename_branch(state: State<'_, AppState>, path: String, old: String, new: String) -> Res<()> {
+    write(&state, path, move |p| actions::rename_branch(p, &old, &new)).await
+}
+
 /// Vigila un único repo a la vez (el que está abierto). `None` deja de vigilar.
 #[tauri::command]
 fn watch_repo(app: AppHandle, state: State<'_, AppState>, path: Option<String>) -> Res<()> {
@@ -205,7 +230,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             core_version, list_repos, add_repo, add_folder, remove_repo, repo_status, repo_graph, commit_detail, file_diff, watch_repo, stage, unstage, discard,
             delete_untracked, commit, undo_commit, fetch, pull, push, stash_list, stash_save, stash_apply, stash_drop, merge,
-            merge_abort, tag_create, tag_delete
+            merge_abort, tag_create, tag_delete, branches, switch_branch, create_branch, delete_branch, rename_branch
         ])
         .run(tauri::generate_context!())
         .expect("error al arrancar Branchview");

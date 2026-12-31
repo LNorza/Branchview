@@ -360,3 +360,50 @@ pub fn commit_detail(path: &Path, id: &str) -> Result<CommitDetail> {
         files: collect(&diff)?,
     })
 }
+
+/// Ramas locales y remotas, la actual primero y luego por actividad reciente.
+pub fn branches(path: &Path) -> Result<Vec<BranchInfo>> {
+    let repo = open(path)?;
+    let mut out = Vec::new();
+    let mut locals: Vec<String> = Vec::new();
+    for b in repo.branches(Some(BranchType::Local))?.flatten() {
+        if let Ok(name) = b.0.name() {
+            locals.push(name.to_owned());
+        }
+    }
+    for kind in [BranchType::Local, BranchType::Remote] {
+        for (b, _) in repo.branches(Some(kind))?.flatten() {
+            let Ok(name) = b.name() else { continue };
+            if name.ends_with("/HEAD") {
+                continue;
+            }
+            let Ok(commit) = b.get().peel_to_commit() else { continue };
+            let (mut upstream, mut ahead, mut behind) = (None, 0, 0);
+            if kind == BranchType::Local
+                && let Ok(up) = b.upstream()
+            {
+                upstream = up.name().ok().map(str::to_owned);
+                if let Some(u) = up.get().target()
+                    && let Ok((a, bh)) = repo.graph_ahead_behind(commit.id(), u)
+                {
+                    ahead = a;
+                    behind = bh;
+                }
+            }
+            let remote = kind == BranchType::Remote;
+            out.push(BranchInfo {
+                name: name.to_owned(),
+                remote,
+                is_head: !remote && b.is_head(),
+                upstream,
+                ahead,
+                behind,
+                time: commit.time().seconds(),
+                summary: commit.summary().ok().flatten().unwrap_or("").to_owned(),
+                has_local: remote && name.split_once('/').is_some_and(|(_, short)| locals.iter().any(|l| l == short)),
+            });
+        }
+    }
+    out.sort_by_key(|b| (b.remote, !b.is_head, -b.time));
+    Ok(out)
+}

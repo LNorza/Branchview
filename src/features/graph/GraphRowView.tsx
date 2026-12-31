@@ -2,6 +2,7 @@ import { memo } from 'react';
 import type { GraphRow, RefLabel, Seg } from '../../api/types';
 import { LANE_VAR, authorColor, initials, relativeTime } from '../../lib/format';
 import { cn } from '../../lib/cn';
+import { ContextMenu, type MenuEntry } from '../../ui';
 
 export const ROW_H = 30;
 export const LANE_W = 14;
@@ -32,36 +33,46 @@ function Lines({ row, width }: { row: GraphRow; width: number }) {
   );
 }
 
-function Chip({ l }: { l: RefLabel }) {
+function Chip({ l, onOpen }: { l: RefLabel; onOpen: (l: RefLabel) => void }) {
   const tone =
     l.isHead ? 'border-accent bg-accent-soft text-accent'
     : l.kind === 'tag' ? 'border-warning/40 bg-warning-soft text-warning'
     : l.kind === 'remote' ? 'border-line-strong bg-raised text-fg-muted'
     : 'border-lane-1/40 bg-lane-1/10 text-lane-1';
-  return <span className={cn('max-w-40 shrink-0 truncate rounded-chip border px-1.5 font-mono text-2xs', tone)} title={l.name}>{l.name}</span>;
+  return <span className={cn('max-w-40 shrink-0 truncate rounded-chip border px-1.5 font-mono text-2xs', tone)} title={l.kind === 'tag' ? l.name : `${l.name} · doble clic para cambiar a esta rama`} onDoubleClick={(e) => { e.stopPropagation(); onOpen(l); }}>{l.name}</span>;
 }
 
-interface Props { row: GraphRow; width: number; selected: boolean; onSelect: (id: string) => void }
+export interface RowActions {
+  select: (id: string) => void;
+  /** Doble clic: cambia a la rama indicada, o a la primera rama del commit. */
+  open: (row: GraphRow, ref?: RefLabel) => void;
+  menu: (row: GraphRow) => MenuEntry[];
+}
 
-export const GraphRowView = memo(function GraphRowView({ row, width, selected, onSelect }: Props) {
+interface Props { row: GraphRow; width: number; selected: boolean; actions: RowActions }
+
+export const GraphRowView = memo(function GraphRowView({ row, width, selected, actions }: Props) {
   return (
+    <ContextMenu entries={actions.menu(row)}>
     <div
       role="option"
       aria-selected={selected}
-      onClick={() => onSelect(row.id)}
+      onClick={() => actions.select(row.id)}
+      onDoubleClick={() => actions.open(row)}
       className={cn('flex cursor-default items-center gap-2 pr-3 text-base', selected ? 'bg-accent-soft' : 'hover:bg-accent-faint')}
       style={{ height: ROW_H }}
     >
       <Lines row={row} width={width} />
-      {row.refs.length > 0 && <span className="flex shrink-0 gap-1">{row.refs.slice(0, 3).map((l) => <Chip key={l.kind + l.name} l={l} />)}{row.refs.length > 3 && <span className="text-2xs text-fg-subtle">+{row.refs.length - 3}</span>}</span>}
+      {row.refs.length > 0 && <span className="flex max-w-[45%] min-w-0 shrink gap-1 overflow-hidden">{row.refs.slice(0, 3).map((l) => <Chip key={l.kind + l.name} l={l} onOpen={(ref) => actions.open(row, ref)} />)}{row.refs.length > 3 && <span className="text-2xs text-fg-subtle">+{row.refs.length - 3}</span>}</span>}
       <span className={cn('min-w-0 flex-1 truncate', selected ? 'text-fg' : 'text-fg-secondary')}>{row.summary}</span>
       <span
-        className="grid size-5 shrink-0 place-items-center rounded-full text-2xs font-semibold text-canvas"
+        className="hidden size-5 shrink-0 place-items-center rounded-full text-2xs font-semibold text-canvas @sm:grid"
         style={{ background: LANE_VAR(authorColor(row.email)) }}
         title={`${row.author} <${row.email}>`}
       >{initials(row.author)}</span>
-      <span className="w-14 shrink-0 font-mono text-xs text-fg-muted">{row.short}</span>
-      <span className="w-20 shrink-0 text-right text-sm text-fg-muted">{relativeTime(row.time)}</span>
+      <span className="hidden w-14 shrink-0 font-mono text-xs text-fg-muted @md:block">{row.short}</span>
+      <span className="w-[4.5rem] shrink-0 text-right text-sm whitespace-nowrap text-fg-muted">{relativeTime(row.time)}</span>
     </div>
+    </ContextMenu>
   );
 });

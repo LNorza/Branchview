@@ -27,6 +27,7 @@ export function CommitBox() {
   return (
     <div className="flex flex-col gap-2 border-t border-line bg-mid p-3">
       <Textarea
+        id="commit-message"
         rows={3}
         value={msg}
         placeholder="Mensaje del commit"

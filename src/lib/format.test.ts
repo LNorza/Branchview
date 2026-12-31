@@ -8,7 +8,7 @@ const t = (s: number) => Math.floor(NOW / 1000) - s;
 describe('format', () => {
   it('relativeTime habla en español', () => {
     expect(relativeTime(t(10), NOW)).toBe('ahora');
-    expect(relativeTime(t(3 * 3600), NOW)).toBe('hace 3 horas');
+    expect(relativeTime(t(3 * 3600), NOW)).toBe('hace 3 h');
     expect(relativeTime(t(86400), NOW)).toBe('ayer');
   });
   it('authorColor es estable y cae en la paleta', () => {

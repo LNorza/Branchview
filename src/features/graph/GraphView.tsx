@@ -1,12 +1,43 @@
-import { useEffect, useRef, useState } from 'react';
-import { EmptyState, Spinner } from '../../ui';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Copy, GitBranch, GitMerge, Plus, Tag, Trash2 } from 'lucide-react';
+import type { GraphRow, RefLabel } from '../../api/types';
+import { EmptyState, Spinner, toast, type MenuEntry } from '../../ui';
 import { useRepos } from '../../stores/repos';
-import { GraphRowView, ROW_H, graphWidth } from './GraphRowView';
+import { GraphRowView, ROW_H, graphWidth, type RowActions } from './GraphRowView';
 
 const OVERSCAN = 8;
 
 export function GraphView() {
-  const { graph, selection, selectCommit, loadMore, loading } = useRepos();
+  const { graph, selection, loadMore, loading, current, statuses } = useRepos();
+  const head = current ? statuses[current]?.branch ?? null : null;
+  const actions = useMemo<RowActions>(() => {
+    const s = () => useRepos.getState();
+    const switchRef = (l: RefLabel) => s().switchTo({ name: l.name, remote: l.kind === 'remote' && !s().branches.some((b) => !b.remote && b.name === l.name.slice(l.name.indexOf('/') + 1)) });
+    return {
+      select: (id) => void s().selectCommit(id),
+      open: (row: GraphRow, ref?: RefLabel) => {
+        const target = ref ?? row.refs.find((l) => l.kind === 'local') ?? row.refs.find((l) => l.kind === 'remote');
+        if (target && target.kind !== 'tag' && !target.isHead) void switchRef(target);
+      },
+      menu: (row: GraphRow): MenuEntry[] => {
+        const entries: MenuEntry[] = [];
+        for (const l of row.refs) {
+          if (l.kind === 'tag') {
+            entries.push({ label: `Eliminar la etiqueta «${l.name}»`, icon: Trash2, danger: true, onSelect: () => void s().deleteTag(l.name) });
+            continue;
+          }
+          if (!l.isHead) entries.push({ label: `Cambiar a «${l.name}»`, icon: GitBranch, onSelect: () => void switchRef(l) });
+          if (!l.isHead && head) entries.push({ label: `Fusionar «${l.name}» en «${head}»`, icon: GitMerge, onSelect: () => void s().mergeBranch(l.name) });
+          if (l.kind === 'local' && !l.isHead) entries.push({ label: `Eliminar la rama «${l.name}»`, icon: Trash2, danger: true, onSelect: () => void s().deleteBranch(l.name) });
+        }
+        entries.push({ label: 'Crear rama aquí…', icon: Plus, onSelect: () => void s().createBranch(undefined, row.id) });
+        entries.push({ label: 'Crear etiqueta aquí…', icon: Tag, onSelect: () => void s().createTag(row.id) });
+        entries.push({ label: 'Ir a este commit (sin rama)', icon: GitBranch, onSelect: () => void s().switchTo({ name: row.id, detach: true }) });
+        entries.push({ label: 'Copiar el hash', icon: Copy, onSelect: () => void navigator.clipboard.writeText(row.id).then(() => toast.info('Hash copiado')) });
+        return entries;
+      },
+    };
+  }, [head]);
   const ref = useRef<HTMLDivElement>(null);
   const [top, setTop] = useState(0);
   const [h, setH] = useState(600);
@@ -34,7 +65,7 @@ export function GraphView() {
       ref={ref}
       role="listbox"
       aria-label="Historial de commits"
-      className="h-full overflow-auto"
+      className="@container h-full overflow-auto"
       onScroll={(e) => {
         const el = e.currentTarget;
         setTop(el.scrollTop);
@@ -44,7 +75,7 @@ export function GraphView() {
       <div style={{ height: total * ROW_H, position: 'relative' }}>
         <div style={{ position: 'absolute', top: start * ROW_H, left: 0, right: 0 }}>
           {graph.rows.slice(start, end).map((row) => (
-            <GraphRowView key={row.id} row={row} width={width} selected={row.id === selectedId} onSelect={(id) => void selectCommit(id)} />
+            <GraphRowView key={row.id} row={row} width={width} selected={row.id === selectedId} actions={actions} />
           ))}
         </div>
       </div>

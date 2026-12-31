@@ -5,7 +5,7 @@ const status: RepoStatus = { branch: 'main', head: 'abc', upstream: 'origin/main
 
 const api = vi.hoisted(() => ({
   status: vi.fn(), graph: vi.fn(), watch: vi.fn(), stage: vi.fn(), unstage: vi.fn(), push: vi.fn(), stashList: vi.fn(),
-  commit: vi.fn(), undoCommit: vi.fn(),
+  commit: vi.fn(), undoCommit: vi.fn(), switchBranch: vi.fn(), branches: vi.fn(), createBranch: vi.fn(), deleteBranch: vi.fn(),
 }));
 vi.mock('../api', () => ({
   api,
@@ -13,11 +13,14 @@ vi.mock('../api', () => ({
   errorCode: (e: unknown) => (e as { code?: string })?.code ?? null,
 }));
 const dialog = vi.hoisted(() => vi.fn());
-vi.mock('../ui', () => ({
+const ui = vi.hoisted(() => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
   confirm: vi.fn(async () => true),
+  choose: vi.fn(),
+  ask: vi.fn(),
   showErrorDialog: dialog,
 }));
+vi.mock('../ui', () => ui);
 
 import { useRepos } from './repos';
 
@@ -68,5 +71,64 @@ describe('acciones del store', () => {
     api.commit.mockRejectedValue({ code: 'cli', message: 'nothing to commit' });
     expect(await useRepos.getState().makeCommit('msg', true)).toBe(false);
     expect(api.push).not.toHaveBeenCalled();
+  });
+
+  describe('cambio de rama', () => {
+    beforeEach(() => {
+      api.switchBranch.mockResolvedValue(undefined);
+      api.branches.mockResolvedValue([]);
+      api.stashList.mockResolvedValue([]);
+    });
+
+    it('con el árbol limpio cambia sin preguntar', async () => {
+      expect(await useRepos.getState().switchTo({ name: 'otra' })).toBe(true);
+      expect(ui.choose).not.toHaveBeenCalled();
+      expect(api.switchBranch).toHaveBeenCalledWith('/r', 'otra', expect.objectContaining({ autoStash: false }));
+    });
+
+    it('si ya estás en esa rama no hace nada', async () => {
+      expect(await useRepos.getState().switchTo({ name: 'main' })).toBe(true);
+      expect(api.switchBranch).not.toHaveBeenCalled();
+    });
+
+    it('con cambios pregunta y respeta «guardar en stash»', async () => {
+      useRepos.setState({ statuses: { '/r': { ...status, unstaged: [{ path: 'a', kind: 'modified' }] } } });
+      ui.choose.mockResolvedValue('stash');
+      expect(await useRepos.getState().switchTo({ name: 'otra' })).toBe(true);
+      expect(api.switchBranch).toHaveBeenCalledWith('/r', 'otra', expect.objectContaining({ autoStash: true }));
+    });
+
+    it('con cambios y «llevarlos» no guarda stash', async () => {
+      useRepos.setState({ statuses: { '/r': { ...status, untracked: [{ path: 'a', kind: 'untracked' }] } } });
+      ui.choose.mockResolvedValue('carry');
+      await useRepos.getState().switchTo({ name: 'otra' });
+      expect(api.switchBranch).toHaveBeenCalledWith('/r', 'otra', expect.objectContaining({ autoStash: false }));
+    });
+
+    it('si se cancela el diálogo no se toca nada', async () => {
+      useRepos.setState({ statuses: { '/r': { ...status, unstaged: [{ path: 'a', kind: 'modified' }] } } });
+      ui.choose.mockResolvedValue(null);
+      expect(await useRepos.getState().switchTo({ name: 'otra' })).toBe(false);
+      expect(api.switchBranch).not.toHaveBeenCalled();
+    });
+
+    it('con un merge a medias se niega a cambiar', async () => {
+      useRepos.setState({ statuses: { '/r': { ...status, state: 'merge' } } });
+      expect(await useRepos.getState().switchTo({ name: 'otra' })).toBe(false);
+      expect(ui.toast.error).toHaveBeenCalled();
+      expect(api.switchBranch).not.toHaveBeenCalled();
+    });
+
+    it('ofrece recuperar los cambios guardados al volver a una rama', async () => {
+      api.stashList.mockResolvedValue([{ index: 0, message: 'On otra: branchview: cambios en otra', time: 1 }]);
+      await useRepos.getState().switchTo({ name: 'otra' });
+      expect(ui.toast.info).toHaveBeenCalledWith(expect.stringContaining('cambios guardados'), expect.objectContaining({ action: expect.objectContaining({ label: 'Recuperarlos' }) }));
+    });
+
+    it('un nombre nuevo crea la rama y cambia a ella', async () => {
+      api.createBranch.mockResolvedValue(undefined);
+      await useRepos.getState().createBranch('feat/x');
+      expect(api.createBranch).toHaveBeenCalledWith('/r', 'feat/x', null, true);
+    });
   });
 });

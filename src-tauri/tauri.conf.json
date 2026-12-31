@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Branchview",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "identifier": "com.branchview.app",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [
-      { "title": "Branchview", "width": 1280, "height": 820, "minWidth": 900, "minHeight": 560, "backgroundColor": "#07090b" }
+      { "label": "main", "title": "Branchview", "width": 1280, "height": 820, "minWidth": 900, "minHeight": 560, "backgroundColor": "#07090b" }
     ],
     "security": { "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:" }
   },

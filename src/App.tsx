@@ -1,49 +1,56 @@
-import { useState } from 'react';
-import { GitBranch, Plus, RefreshCw } from 'lucide-react';
-import { Button, Checkbox, Dialog, EmptyState, Field, IconButton, Input, SectionTitle, Toaster, TooltipProvider, toast } from './ui';
+import { useEffect } from 'react';
+import { GitBranch } from 'lucide-react';
+import { api } from './api';
+import { useRepos } from './stores/repos';
+import { ChangesPanel } from './features/changes/ChangesPanel';
+import { CommitPanel } from './features/changes/CommitPanel';
+import { DiffView } from './features/diff/DiffView';
+import { GraphView } from './features/graph/GraphView';
+import { RepoList } from './features/sidebar/RepoList';
+import { Button, EmptyState, Toaster, TooltipProvider } from './ui';
 
-/** Vitrina del sistema de diseño (fase 0.6): se sustituye por la app real en las fases siguientes. */
 export function App() {
-  const [open, setOpen] = useState(false);
-  const [on, setOn] = useState(true);
+  const { current, statuses, repos, diff, selection, commit, init, refresh, addRepo, clearSelection } = useRepos();
+
+  useEffect(() => {
+    void init();
+    // El vigilante avisa de cambios en disco; al volver a la ventana también se relee.
+    const un = api.onRepoChanged((p) => { if (p === useRepos.getState().current) void refresh(); });
+    const onFocus = () => void refresh();
+    window.addEventListener('focus', onFocus);
+    return () => { void un.then((f) => f()); window.removeEventListener('focus', onFocus); };
+  }, [init, refresh]);
+
+  const st = current ? statuses[current] : undefined;
+  const name = repos.find((r) => r.path === current)?.name;
+  const detail = selection?.kind === 'file' ? diff : commit;
+
   return (
     <TooltipProvider>
       <div className="flex h-full flex-col">
-        <header className="flex h-10 items-center gap-3 border-b border-line bg-mid px-3">
+        <header className="flex h-10 shrink-0 items-center gap-3 border-b border-line bg-mid px-3">
           <GitBranch className="size-4 text-accent" aria-hidden />
-          <span className="font-semibold text-fg">Branchview</span>
-          <span className="flex-1" />
-          <IconButton icon={RefreshCw} label="Actualizar" shortcut="mod+r" />
+          <span className="font-semibold text-fg">{name ?? 'Branchview'}</span>
+          {st?.branch && <span className="rounded-chip border border-accent/40 bg-accent-soft px-1.5 font-mono text-xs text-accent">{st.branch}</span>}
+          {st && (st.ahead > 0 || st.behind > 0) && <span className="font-mono text-xs text-fg-muted">↑{st.ahead} ↓{st.behind}</span>}
         </header>
-        <main className="grid flex-1 grid-cols-[260px_1fr] overflow-hidden">
-          <aside className="border-r border-line bg-surface p-3">
-            <SectionTitle count={3}>repositorios</SectionTitle>
-          </aside>
-          <section className="flex flex-col gap-4 overflow-auto p-6">
-            <SectionTitle>componentes</SectionTitle>
-            <div className="flex flex-wrap gap-2">
-              <Button variant="primary" onClick={() => toast.success('Cambios guardados')}>Primario</Button>
-              <Button>Secundario</Button>
-              <Button variant="ghost">Ghost</Button>
-              <Button variant="danger-ghost" onClick={() => setOpen(true)}>Eliminar rama</Button>
-              <Button loading>Cargando</Button>
-              <IconButton icon={Plus} label="Nueva rama" shortcut="mod+shift+n" />
-            </div>
-            <div className="flex max-w-sm flex-col gap-3">
-              <Field label="Nombre de la rama" help="Sin espacios.">{(id) => <Input id={id} placeholder="feature/mi-rama" />}</Field>
-              <Checkbox checked={on} onChange={setOn} label="Incluir archivos sin seguimiento" />
-            </div>
-            <EmptyState title="sin repositorios todavía" hint="Añade una carpeta para empezar." />
-          </section>
-        </main>
+        {repos.length === 0 ? (
+          <EmptyState title="añade tu primer repositorio" hint="Elige una carpeta con un repositorio git." action={<Button variant="primary" onClick={() => void addRepo()}>Añadir repositorio</Button>} />
+        ) : (
+          <main className="grid min-h-0 flex-1 grid-cols-[240px_minmax(360px,1fr)_minmax(320px,440px)]">
+            <aside className="border-r border-line bg-surface"><RepoList /></aside>
+            <section className="min-w-0 border-r border-line"><GraphView /></section>
+            <section className="min-w-0 overflow-auto bg-surface">
+              {selection && detail ? (
+                <div>
+                  <button className="px-4 pt-3 text-sm text-fg-muted hover:text-fg" onClick={clearSelection}>← cambios</button>
+                  {selection.kind === 'file' && diff ? <DiffView diff={diff} /> : <CommitPanel />}
+                </div>
+              ) : <ChangesPanel />}
+            </section>
+          </main>
+        )}
       </div>
-      <Dialog
-        open={open}
-        onOpenChange={setOpen}
-        title="Eliminar rama"
-        description="Esta rama tiene commits que no están en ninguna otra. Se perderán."
-        footer={<><Button variant="ghost" onClick={() => setOpen(false)}>Cancelar</Button><Button variant="danger" onClick={() => { setOpen(false); toast.error('Rama eliminada'); }}>Eliminar</Button></>}
-      />
       <Toaster />
     </TooltipProvider>
   );

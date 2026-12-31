@@ -1,0 +1,66 @@
+// Tipos espejo de `crates/branchview-core/src/domain.rs` (serde en camelCase / kebab-case).
+export interface RepoEntry { path: string; name: string }
+
+export type ChangeKind = 'added' | 'modified' | 'deleted' | 'renamed' | 'typechange' | 'conflicted' | 'untracked';
+export interface FileChange { path: string; kind: ChangeKind }
+
+export interface RepoStatus {
+  branch: string | null;
+  head: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  staged: FileChange[];
+  unstaged: FileChange[];
+  untracked: FileChange[];
+  conflicts: FileChange[];
+}
+
+export type RefKind = 'local' | 'remote' | 'tag';
+export interface RefLabel { name: string; kind: RefKind; isHead: boolean }
+export interface Seg { lane: number; color: number }
+
+export interface GraphRow {
+  id: string;
+  short: string;
+  summary: string;
+  author: string;
+  email: string;
+  time: number;
+  parents: string[];
+  refs: RefLabel[];
+  col: number;
+  color: number;
+  up: Seg[];
+  down: Seg[];
+  pass: Seg[];
+}
+export interface Graph { rows: GraphRow[]; lanes: number; truncated: boolean }
+
+export type LineKind = 'context' | 'add' | 'del';
+export interface DiffLine { kind: LineKind; oldNo: number | null; newNo: number | null; text: string }
+export interface Hunk { header: string; lines: DiffLine[] }
+export interface FileDiff {
+  path: string;
+  oldPath: string | null;
+  kind: ChangeKind;
+  binary: boolean;
+  additions: number;
+  deletions: number;
+  hunks: Hunk[];
+  truncated: boolean;
+}
+export interface CommitDetail {
+  id: string;
+  summary: string;
+  body: string;
+  author: string;
+  email: string;
+  time: number;
+  parents: string[];
+  files: FileDiff[];
+}
+export type DiffSide = 'staged' | 'unstaged' | 'untracked';
+
+export type ErrorCode = 'not-a-repo' | 'io' | 'git';
+export interface ApiError { code: ErrorCode; message: string }

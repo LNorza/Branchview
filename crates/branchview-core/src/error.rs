@@ -20,6 +20,14 @@ pub enum Error {
     Git(String),
 }
 
+pub type Result<T> = std::result::Result<T, Error>;
+
+impl From<git2::Error> for Error {
+    fn from(e: git2::Error) -> Self {
+        Error::Git(e.message().to_owned())
+    }
+}
+
 impl Error {
     pub fn code(&self) -> ErrorCode {
         match self {
@@ -27,6 +35,12 @@ impl Error {
             Error::Io(_) => ErrorCode::Io,
             Error::Git(_) => ErrorCode::Git,
         }
+    }
+}
+
+impl Serialize for Error {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        ErrorPayload::from(self).serialize(s)
     }
 }
 

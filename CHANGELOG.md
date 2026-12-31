@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.7.0
+
+Núcleo Rust de lectura: la app ya lista repos, muestra su estado, el grafo y los diffs.
+
+- **`branchview-core` (libgit2):** estado (preparados, modificados, nuevos, conflictos, rama, ↑↓ frente al servidor), grafo con carriles estables y etiquetas de rama/etiqueta/HEAD, diff de archivo y detalle de commit, huella de referencias, lista de repos en JSON y descubrimiento de repos dentro de una carpeta.
+- **Vigilante de archivos** (`notify`): avisa a la interfaz al cambiar archivos, índice o ramas, sin vigilar `node_modules`/`target`. La ventana también se relee al recuperar el foco.
+- **Interfaz:** lista de repos con estado en palabras, grafo virtualizado con carriles y chips de ramas, panel de cambios, diff y detalle de commit.
+- **IPC:** comandos asíncronos fuera del hilo de la interfaz; errores tipados `{ code, message }`.
+- **Dependencias:** Rust mínimo 1.100; versiones de Tauri y sus plugins alineadas con los paquetes de npm.
+
 ## 0.6.0
 
 Inicio de la reescritura hacia la 1.0: Tauri 2 + núcleo Rust + React. La app anterior (0.5) queda en la rama `legacy-0.5`.

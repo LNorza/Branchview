@@ -41,6 +41,8 @@ pub struct RepoStatus {
     pub unstaged: Vec<FileChange>,
     pub untracked: Vec<FileChange>,
     pub conflicts: Vec<FileChange>,
+    /// Operación a medias: «merge», «rebase», «cherry-pick», «revert»…
+    pub state: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -157,4 +159,12 @@ pub enum DiffSide {
     Staged,
     Unstaged,
     Untracked,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StashEntry {
+    pub index: usize,
+    pub message: String,
+    pub time: i64,
 }

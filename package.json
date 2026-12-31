@@ -2,7 +2,7 @@
   "name": "branchview",
   "private": true,
   "packageManager": "pnpm@12.26.0",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "type": "module",
   "description": "Cliente git de escritorio ligero y moderno",
   "license": "MIT",

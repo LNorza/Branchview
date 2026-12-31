@@ -22,7 +22,7 @@ describe('format', () => {
 });
 
 describe('statusText', () => {
-  const base: RepoStatus = { branch: 'main', head: 'abc', upstream: null, ahead: 0, behind: 0, staged: [], unstaged: [], untracked: [], conflicts: [] };
+  const base: RepoStatus = { branch: 'main', head: 'abc', upstream: null, ahead: 0, behind: 0, staged: [], unstaged: [], untracked: [], conflicts: [], state: null };
   it('dice «al día» sin pendientes', () => expect(statusText(base)).toBe('al día'));
   it('cuenta cambios y sincronización en palabras', () => {
     const s = { ...base, unstaged: [{ path: 'a', kind: 'modified' as const }], ahead: 2, behind: 1 };

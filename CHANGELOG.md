@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.8.0
+
+Acciones: ya se puede trabajar con git desde la app.
+
+- **Preparar y commit:** preparar/quitar archivos o grupos, descartar cambios y borrar archivos nuevos (con confirmación), mensaje de commit con borrador por repo, **Commit** (`Ctrl+Enter`) y **Commit y subir**. Tras un commit, el aviso ofrece **Deshacer** (solo si HEAD no cambió).
+- **Sincronización:** un botón en la cabecera que hace lo que toca (Publicar rama, Subir, Traer o Sincronizar) y otro para buscar cambios. Sincronizar trae, reaplica tus commits y sube, pidiendo confirmación.
+- **Stash:** pestaña para guardar (con o sin archivos nuevos), aplicar, aplicar y quitar, y eliminar.
+- **Merge:** aviso de merge en curso con conflictos y botón para cancelarlo; el núcleo ya expone merge, etiquetas (crear/borrar) y cancelar merge (su interfaz llega en la 0.9).
+- **Errores explicados:** los fallos de git se muestran en un diálogo con qué pasó y qué hacer, y el texto original copiable.
+- **Seguridad de operaciones:** un cerrojo por repo evita que dos operaciones de escritura se pisen; los botones se bloquean mientras corre una; git nunca pide nada por terminal; hooks con límite de 15 minutos.
+
 ## 0.7.0
 
 Núcleo Rust de lectura: la app ya lista repos, muestra su estado, el grafo y los diffs.

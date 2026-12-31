@@ -1,13 +1,17 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
-import type { ApiError, CommitDetail, DiffSide, FileDiff, Graph, RepoEntry, RepoStatus } from './types';
+import type { ApiError, CommitDetail, DiffSide, FileDiff, Graph, RepoEntry, RepoStatus, StashEntry } from './types';
 
 /** Mensaje legible de cualquier error de la IPC (los del núcleo llegan como `{ code, message }`). */
 export function errorMessage(e: unknown): string {
   if (e && typeof e === 'object' && 'message' in e) return String((e as ApiError).message);
   return typeof e === 'string' ? e : 'Error desconocido';
 }
+
+/** Código del error de la IPC, si lo trae. */
+export const errorCode = (e: unknown): ApiError['code'] | null =>
+  e && typeof e === 'object' && 'code' in e ? ((e as ApiError).code) : null;
 
 /** Única puerta a la IPC: el resto de la app no llama a `invoke` directamente. */
 export const api = {
@@ -19,6 +23,23 @@ export const api = {
   graph: (path: string, limit: number) => invoke<Graph>('repo_graph', { path, limit }),
   commitDetail: (path: string, id: string) => invoke<CommitDetail>('commit_detail', { path, id }),
   fileDiff: (path: string, file: string, side: DiffSide) => invoke<FileDiff>('file_diff', { path, file, side }),
+  stage: (path: string, files: string[]) => invoke<void>('stage', { path, files }),
+  unstage: (path: string, files: string[]) => invoke<void>('unstage', { path, files }),
+  discard: (path: string, files: string[]) => invoke<void>('discard', { path, files }),
+  deleteUntracked: (path: string, files: string[]) => invoke<void>('delete_untracked', { path, files }),
+  commit: (path: string, message: string, amend = false) => invoke<string>('commit', { path, message, amend }),
+  undoCommit: (path: string, expected: string) => invoke<void>('undo_commit', { path, expected }),
+  fetch: (path: string) => invoke<void>('fetch', { path }),
+  pull: (path: string, rebase: boolean) => invoke<void>('pull', { path, rebase }),
+  push: (path: string) => invoke<void>('push', { path }),
+  stashList: (path: string) => invoke<StashEntry[]>('stash_list', { path }),
+  stashSave: (path: string, message: string, includeUntracked: boolean) => invoke<void>('stash_save', { path, message, includeUntracked }),
+  stashApply: (path: string, index: number, pop: boolean) => invoke<void>('stash_apply', { path, index, pop }),
+  stashDrop: (path: string, index: number) => invoke<void>('stash_drop', { path, index }),
+  merge: (path: string, branch: string) => invoke<void>('merge', { path, branch }),
+  mergeAbort: (path: string) => invoke<void>('merge_abort', { path }),
+  tagCreate: (path: string, name: string, target?: string) => invoke<void>('tag_create', { path, name, target: target ?? null }),
+  tagDelete: (path: string, name: string) => invoke<void>('tag_delete', { path, name }),
   watch: (path: string | null) => invoke<void>('watch_repo', { path }),
   /** Abre el selector de carpetas del sistema. */
   pickFolder: async (): Promise<string | null> => {

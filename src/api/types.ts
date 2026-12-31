@@ -14,6 +14,8 @@ export interface RepoStatus {
   unstaged: FileChange[];
   untracked: FileChange[];
   conflicts: FileChange[];
+  /** Operación a medias: merge, rebase, cherry-pick, revert… */
+  state: string | null;
 }
 
 export type RefKind = 'local' | 'remote' | 'tag';
@@ -62,5 +64,7 @@ export interface CommitDetail {
 }
 export type DiffSide = 'staged' | 'unstaged' | 'untracked';
 
-export type ErrorCode = 'not-a-repo' | 'io' | 'git';
+export interface StashEntry { index: number; message: string; time: number }
+
+export type ErrorCode = 'not-a-repo' | 'io' | 'git' | 'cli' | 'invalid';
 export interface ApiError { code: ErrorCode; message: string }

@@ -6,11 +6,14 @@ import { ChangesPanel } from './features/changes/ChangesPanel';
 import { CommitPanel } from './features/changes/CommitPanel';
 import { DiffView } from './features/diff/DiffView';
 import { GraphView } from './features/graph/GraphView';
+import { StashPanel } from './features/changes/StashPanel';
+import { SyncButton } from './features/repo/SyncButton';
 import { RepoList } from './features/sidebar/RepoList';
-import { Button, EmptyState, Toaster, TooltipProvider } from './ui';
+import { cn } from './lib/cn';
+import { Button, EmptyState, FeedbackHost, Toaster, TooltipProvider } from './ui';
 
 export function App() {
-  const { current, statuses, repos, diff, selection, commit, init, refresh, addRepo, clearSelection } = useRepos();
+  const { current, statuses, repos, diff, selection, commit, tab, stashes, init, refresh, addRepo, clearSelection, setTab } = useRepos();
 
   useEffect(() => {
     void init();
@@ -24,6 +27,7 @@ export function App() {
   const st = current ? statuses[current] : undefined;
   const name = repos.find((r) => r.path === current)?.name;
   const detail = selection?.kind === 'file' ? diff : commit;
+  const total = st ? st.staged.length + st.unstaged.length + st.untracked.length + st.conflicts.length : 0;
 
   return (
     <TooltipProvider>
@@ -32,7 +36,8 @@ export function App() {
           <GitBranch className="size-4 text-accent" aria-hidden />
           <span className="font-semibold text-fg">{name ?? 'Branchview'}</span>
           {st?.branch && <span className="rounded-chip border border-accent/40 bg-accent-soft px-1.5 font-mono text-xs text-accent">{st.branch}</span>}
-          {st && (st.ahead > 0 || st.behind > 0) && <span className="font-mono text-xs text-fg-muted">↑{st.ahead} ↓{st.behind}</span>}
+          <span className="flex-1" />
+          <SyncButton />
         </header>
         {repos.length === 0 ? (
           <EmptyState title="añade tu primer repositorio" hint="Elige una carpeta con un repositorio git." action={<Button variant="primary" onClick={() => void addRepo()}>Añadir repositorio</Button>} />
@@ -40,17 +45,30 @@ export function App() {
           <main className="grid min-h-0 flex-1 grid-cols-[240px_minmax(360px,1fr)_minmax(320px,440px)]">
             <aside className="border-r border-line bg-surface"><RepoList /></aside>
             <section className="min-w-0 border-r border-line"><GraphView /></section>
-            <section className="min-w-0 overflow-auto bg-surface">
+            <section className="flex min-h-0 min-w-0 flex-col bg-surface">
               {selection && detail ? (
-                <div>
-                  <button className="px-4 pt-3 text-sm text-fg-muted hover:text-fg" onClick={clearSelection}>← cambios</button>
+                <div className="min-h-0 flex-1 overflow-auto">
+                  <button className="px-4 pt-3 text-sm text-fg-muted hover:text-fg" onClick={clearSelection}>← volver</button>
                   {selection.kind === 'file' && diff ? <DiffView diff={diff} /> : <CommitPanel />}
                 </div>
-              ) : <ChangesPanel />}
+              ) : (
+                <>
+                  <nav className="flex shrink-0 gap-1 border-b border-line px-2 pt-1.5" aria-label="Panel derecho">
+                    {([['changes', 'Cambios', total], ['stash', 'Stash', stashes.length]] as const).map(([id, label, n]) => (
+                      <button key={id} aria-pressed={tab === id} onClick={() => setTab(id)}
+                        className={cn('-mb-px border-b-2 px-2.5 py-1.5 text-base', tab === id ? 'border-accent text-fg' : 'border-transparent text-fg-muted hover:text-fg')}>
+                        {label}{n > 0 && <span className="ml-1.5 rounded-chip bg-raised px-1 text-2xs text-fg-muted">{n}</span>}
+                      </button>
+                    ))}
+                  </nav>
+                  {tab === 'changes' ? <ChangesPanel /> : <StashPanel />}
+                </>
+              )}
             </section>
           </main>
         )}
       </div>
+      <FeedbackHost />
       <Toaster />
     </TooltipProvider>
   );

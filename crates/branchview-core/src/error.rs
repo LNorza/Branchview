@@ -7,6 +7,10 @@ pub enum ErrorCode {
     NotARepo,
     Io,
     Git,
+    /// Falló el binario `git`; el mensaje es su salida de error tal cual.
+    Cli,
+    /// Argumentos que no tienen sentido (mensaje vacío, nombre de rama raro…).
+    Invalid,
 }
 
 /// Error tipado que cruza la IPC como `{ code, message }`.
@@ -18,6 +22,10 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("git falló: {0}")]
     Git(String),
+    #[error("{0}")]
+    Cli(String),
+    #[error("{0}")]
+    Invalid(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -34,6 +42,8 @@ impl Error {
             Error::NotARepo => ErrorCode::NotARepo,
             Error::Io(_) => ErrorCode::Io,
             Error::Git(_) => ErrorCode::Git,
+            Error::Cli(_) => ErrorCode::Cli,
+            Error::Invalid(_) => ErrorCode::Invalid,
         }
     }
 }

@@ -50,6 +50,16 @@ pub fn status(path: &Path) -> Result<RepoStatus> {
         st.branch = repo.find_reference("HEAD").ok().and_then(|r| r.symbolic_target().ok().flatten().map(|s| s.trim_start_matches("refs/heads/").to_owned()));
     }
 
+    st.state = match repo.state() {
+        git2::RepositoryState::Clean => None,
+        git2::RepositoryState::Merge => Some("merge"),
+        git2::RepositoryState::Rebase | git2::RepositoryState::RebaseInteractive | git2::RepositoryState::RebaseMerge => Some("rebase"),
+        git2::RepositoryState::CherryPick | git2::RepositoryState::CherryPickSequence => Some("cherry-pick"),
+        git2::RepositoryState::Revert | git2::RepositoryState::RevertSequence => Some("revert"),
+        _ => Some("otro"),
+    }
+    .map(str::to_owned);
+
     let mut o = StatusOptions::new();
     o.include_untracked(true).recurse_untracked_dirs(true).renames_head_to_index(true).renames_index_to_workdir(true);
     let statuses = repo.statuses(Some(&mut o))?;

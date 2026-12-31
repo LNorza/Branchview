@@ -22,7 +22,7 @@ Estructura: `crates/branchview-core` (lógica sin Tauri), `src-tauri` (IPC), `sr
 
 - [x] 0.6 Cimientos: Tauri, tokens y componentes base
 - [x] 0.7 Núcleo Rust (lectura): repos, estado, grafo, diff
-- [ ] 0.8 Acciones: stage, commit, push/pull, stash, merge
+- [x] 0.8 Acciones: stage, commit, push/pull, stash, merge
 - [ ] 0.9 Ramas dinámicas y paleta de comandos
 - [ ] 0.10 Run y Env
 - [ ] 1.0 Pulido, tablero, instaladores
